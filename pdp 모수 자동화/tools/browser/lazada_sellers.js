@@ -6,7 +6,9 @@
 // 이 스크립트는 로봇 확인을 풀지 않는다.
 // 진행 확인: window.__lz   끝나면: lzSubmit('lazada_th')  → receiver.py가 lazada_th.json으로 저장
 (() => {
-  const ids = JSON.parse(decodeURIComponent(location.hash.slice('#list='.length)));
+  // 사이트가 첫 화면을 그리며 주소 # 뒤를 지울 수 있어(11-24 Lazada), 처음 열린 주소(navigation 기록)에서도 목록을 찾는다
+  const listFrom = () => { for (const u of [location.href, (performance.getEntriesByType('navigation')[0] || {}).name || '']) { const i = u.indexOf('#list='); if (i >= 0) return JSON.parse(decodeURIComponent(u.slice(i + 6))); } throw new Error('#list= 목록이 없습니다'); };
+  const ids = listFrom();
   const S = window.__lz = {queue: ids.map(id => ({id: String(id), tries: 0})), results: [], failed: [], target: 2, workers: 0, punish: false, started: Date.now(), log: []};
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const NOT_FOUND = /ไม่พบสินค้า|not found|no longer available|ขออภัย|Sorry|unavailable/i;
@@ -22,7 +24,10 @@
       try { d = f.contentDocument; loc = f.contentWindow.location.href; } catch (e) { res = {err: 'cross ' + e.message}; break; }
       if (loc && loc.includes('punish')) { res = {punish: true}; break; }
       const a = d && d.querySelector('.seller-name-v2__detail-name, .seller-name__detail-name');
-      if (a) { res = {id: item.id, name: a.innerText.trim(), href: a.getAttribute('href'), title: (d.title || '').slice(0, 120), loc: loc.slice(0, 120)}; break; }
+      if (a) {  // 판매자 이름 옆 배지(LazMall 상점 표시)와 상품명 위 배지도 함께 남긴다. 배지는 브랜드 직영점과 대형 판매점 모두에 붙는다(11-24 확인)
+        const badge = d.querySelector('a.pdp-seller-badge-href img'); const productBadges = [...d.querySelectorAll('img.pdp-mod-product-badge')].map(i => i.alt || '');
+        res = {id: item.id, name: a.innerText.trim(), href: a.getAttribute('href'), sellerBadge: badge ? (badge.getAttribute('src') || '').split('/').pop().slice(0, 60) : '', productBadges, title: (d.title || '').slice(0, 120), loc: loc.slice(0, 120)}; break;
+      }
       if (d && d.readyState === 'complete' && k > 24 && NOT_FOUND.test(d.body ? d.body.innerText.slice(0, 3000) : '')) {
         res = {id: item.id, notfound: true, title: d.title.slice(0, 100), loc: loc.slice(0, 120)}; break;
       }

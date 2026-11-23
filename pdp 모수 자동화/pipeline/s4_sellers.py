@@ -19,7 +19,6 @@ KINDS = {DIRECT, REFURB, "외부판매자", "브랜드공식점", "확인불가"
 
 def load_rules(run):
     rules = dict(load_config(run, "retailer_rules")["sellers"])
-    rules["lazada_items"] = load_config(run, "lazada_sellers")["sellers"]
     unknown = set(rules["functions"].values()) - set(FUNCTIONS) - set(CONTEXT_FUNCTIONS)
     if unknown:
         raise ConfigError(f"설정에 있는 판매자 함수가 코드에 없습니다: {sorted(unknown)}")

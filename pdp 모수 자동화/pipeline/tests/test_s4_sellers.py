@@ -147,25 +147,16 @@ class Darty(unittest.TestCase):
 
 
 class Lazada(unittest.TestCase):
-    def rules(self):
-        return {**RULES, "lazada_items": {"Thailand|123": {"seller": "LG Store", "kind": "브랜드공식점", "evidence": "화면"}}}
-
     def test_item_id_rule(self):
         self.assertEqual(group4.lazada_item_id("https://l/p-i123-s456.html"), "123")
         self.assertEqual(group4.lazada_item_id("https://l/p-i123.html?x=1"), "123")
 
-    def test_known_item_says_october_value(self):
-        result = group4.lazada(item("Thailand", "LAZADA", url="https://l/p-i123-s9.html"), '"sellerId":"777"', self.rules())
-        self.assertEqual(result[:2], ("LG Store", "브랜드공식점"))
-        self.assertIn("11월 화면 아님", result[2])
-
-    def test_same_seller_number_is_not_joined(self):
-        result = group4.lazada(item("Thailand", "LAZADA", url="https://l/p-i999-s9.html"), '"sellerId":"777"', self.rules())
-        self.assertEqual(result[1], "확인불가")
-
-    def test_october_table_has_no_blank_seller(self):
-        self.assertEqual(len(RULES["lazada_items"]), 624)
-        self.assertTrue(all(value["seller"] and value["kind"] for value in RULES["lazada_items"].values()))
+    def test_never_uses_previous_run_values(self):
+        """D168: 10월 화면 확인값 표(lazada_sellers.json)를 쓰지 않는다. HTML에서는 판매자를 정하지 않고 확인불가로 둔다."""
+        rules = {**RULES, "lazada_items": {"Thailand|123": {"seller": "LG Store", "kind": "브랜드공식점", "evidence": "화면"}}}
+        result = group4.lazada(item("Thailand", "LAZADA", url="https://l/p-i123-s9.html"), '"sellerId":"777"', rules)
+        self.assertEqual(result[:2], ("sellerId=777", "확인불가"))
+        self.assertIn("이번 회차 화면 확인 필요", result[2])
 
 
 class OtherRetailers(unittest.TestCase):
@@ -237,7 +228,7 @@ class Pipeline(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.run_paths = common.RunPaths("2026-11", Path(folder.name)).create()
-        for name in ("retailer_rules", "lazada_sellers"):
+        for name in ("retailer_rules",):
             (self.run_paths.sub("config") / f"{name}.json").write_text((RUN.sub("config") / f"{name}.json").read_text(encoding="utf-8"), encoding="utf-8")
         for target, value in (("get_logger", mock.Mock()), ("RunPaths", self.run_paths)):
             patcher = mock.patch.object(s4, target, return_value=value)

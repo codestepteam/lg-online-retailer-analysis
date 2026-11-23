@@ -54,6 +54,13 @@
       "permanent_pattern": "ausverkauft|AGOTADO|nem elérhető|niet meer|\"availability\":\"[^\"]*OutOfStock|ONLINE_NOT_AVAILABLE|PERMANENTLY",
       "permanent_status": "영구품절",
       "retailer_markers": {
+        "MAGAZINELUIZA": [
+          {
+            "text": "Produto indisponível",
+            "status": "품절",
+            "_설명": "11-24 사용자 결정(D169): Magalu 상품 화면의 Produto indisponível(판매 불가)은 품절. 내장 브라우저로 받은 작은 HTML(tools/browser)에도 이 문구를 남긴다"
+          }
+        ],
         "EXTRA": [
           {
             "json_regex": "var pdpDetails\\s*=\\s*(\\{.*?\\});",
@@ -565,6 +572,13 @@
         "reason": "영구 품절(단종) 표시"
       },
       {
+        "retailer": "MAGAZINELUIZA",
+        "status_prefix": "품절",
+        "stage": "④품절",
+        "reason": "상품 화면에 Produto indisponível(판매 불가) 표시",
+        "_설명": "11-24 사용자 결정(D169): Magalu 판매 불가는 eXtra, Darty와 같이 품절로 뺀다. 리테일러가 적힌 항목을 먼저 본다"
+      },
+      {
         "status_prefix": "품절",
         "stage": "④품절",
         "reason": "상품 화면에 품절 두 문구 표시"
@@ -616,10 +630,21 @@
         "tail": "같은 상품(주소 꼬리표만 다름, 대표 행 {first}, #119)"
       }
     },
+    "category_by_name": {
+      "_설명": "11-24 사용자 결정. 검색 행의 제품군은 원래 검색어의 제품군(EY Search Term 탭 F열)인데, 세탁기 검색어에 건조기가, 건조기 검색어에 세탁기가 섞여 들어온다(Cairo Sales 736행, RTV EURO AGD 건조기 24행 등). 그래서 제품군이 W/M이나 DRY인 검색 행은 이번 회차 상품명으로 다시 적는다: 세탁 단어가 있으면 W/M(세탁기, 세탁건조기, 세탁기와 건조기 묶음 모두), 세탁 단어 없이 건조 단어만 있으면 DRY, 둘 다 없으면 검색어 제품군 그대로. 냉장고(REF) 검색 행은 건드리지 않는다. 단어는 categories.json positive의 W/M, DRY 단어에 세탁건조기 표기 몇 개(헝가리 Mosó- és szárítógép, 모로코 LAV SECH, 독일어 Waschmaschine)를 더했다. 판정(남김, 제외)은 바꾸지 않는다. 건조기 대상 브랜드는 세탁기 목록을 쓰므로(brands.json category_fallback) 브랜드 거르기 결과도 같다",
+      "groups": ["W/M", "DRY"],
+      "order": [
+        {"to": "W/M", "pattern": "washer|washing|wasmachine|wasautomaat|pračk|pralk|mosógép|mosó-szárító|máquina de lavar(?! loiça)|lavadora|lavasecadora|غسال|lave[\\s-]?linge|machine à laver|\\bmal\\b|twin tub|semiautom|lava[\\s-]e[\\s-]seca|lava[\\s-]roupas|mosó[\\s-]*(?:és\\s*)?szárító|\\blav(?:ante)?\\.?\\s+sech|wa(?:s|sch)maschine"},
+        {"to": "DRY", "pattern": "dryer|droger|sušičk|suszark|szárító|máquina de secar|secadora|secarropa|نشاف|مجفف|sèche[\\s-]?linge|\\bsl\\b|\\bsech"}
+      ],
+      "memo": "상품명 기준 제품군 {to}(검색어 제품군 {was}, 11-24 사용자 결정)"
+    },
     "accessory_category": {
       "RTV_EURO_AGD": "Akcesoria AGD",
       "ALZA": "Příslušenství",
-      "Worten": "Acessórios"
+      "Worten": "Acessórios",
+      "EXTRA": "إكسسوارات",
+      "ELGIGANTEN": "Tillbehör"
     },
     "accessory_reason": "부품(리테일러 카테고리가 액세서리, 저장 페이지 확인)",
     "category_exclusions": [

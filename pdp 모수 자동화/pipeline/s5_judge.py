@@ -5,6 +5,7 @@
 """
 import json
 import re
+from html import unescape
 from collections import Counter
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -42,8 +43,10 @@ def effective_status(row, page, settings):
     return status
 
 
-def page_outcome(status, settings):
-    return next((item for item in settings["page_outcomes"] if status.startswith(item["status_prefix"])), None)
+def page_outcome(status, settings, retailer=None):
+    """상태 앞부분이 맞는 처리. 리테일러가 적힌 항목(그 리테일러 화면 문구를 사유에 씀, 11-24 Magalu)을 먼저 본다."""
+    items = [item for item in settings["page_outcomes"] if status.startswith(item["status_prefix"]) and item.get("retailer") in (None, retailer)]
+    return next((item for item in items if item.get("retailer") == retailer), None) or next(iter(items), None)
 
 
 def exception_for(row, name, kind, exceptions):
@@ -110,7 +113,7 @@ def judge_row(row, page, seller, settings):
     if seller:
         row["판매자"], row["판매자구분"], row["판매자근거"] = seller["판매자"], seller["판매자구분"], seller["근거"][:settings["evidence_chars"]]
     status = effective_status(row, page, settings)
-    outcome = page_outcome(status, settings)
+    outcome = page_outcome(status, settings, row["리테일러"])
     if outcome and status not in settings["seller_before_status"]:
         exclude_for_page(row, outcome, status, page, settings)
         return
@@ -118,11 +121,13 @@ def judge_row(row, page, seller, settings):
         row["판정"] = CHECK
         add_memo(row, f"페이지 {status}")
         return
+    # 이미 저장된 분류 경로에 HTML 기호('Př&#237;slušenstv&#237;')가 남아 있을 수 있어 풀고 비교한다(11-24 ALZA)
+    path = unescape(page.get("category_path", "") or "")
     word = settings["accessory_category"].get(row["리테일러"])
-    if word and word in page.get("category_path", ""):
+    if word and word in path:
         exclude(row, "③리리부", settings["accessory_reason"])
         return
-    hit = category_exclusion(row, page.get("category_path", ""), settings.get("category_exclusions", []))
+    hit = category_exclusion(row, path, settings.get("category_exclusions", []))
     if hit:
         exclude(row, *hit)
         return
@@ -238,7 +243,23 @@ def judge_all(rows, pages, sellers, settings):
             add_memo(row, memo)
             judge_row(row, page, seller, settings)
     remove_duplicates(rows, settings["dedupe"])
+    if "category_by_name" in settings:
+        relabel_categories(rows, settings["category_by_name"])
     return rows
+
+
+def relabel_categories(rows, rule):
+    """검색 행의 제품군은 검색어의 제품군이다. 세탁기 검색어에 건조기가 섞이는 식이라, rule["groups"]에 든 제품군의 검색 행은 이번 회차
+    상품명으로 다시 적는다. rule["order"]에서 처음 맞는 단어의 제품군을 쓰고, 맞는 단어가 없으면 그대로 둔다(11-24 사용자 결정). 판정은 바꾸지 않는다."""
+    order = [(item["to"], re.compile(item["pattern"], re.I)) for item in rule["order"]]
+    for row in rows:
+        was = row["제품군"]
+        if row["흐름"] == OSM_FLOW or was not in rule["groups"]:
+            continue
+        to = next((group for group, pattern in order if pattern.search(row["상품명"] or "")), was)
+        if to != was:
+            row["제품군"] = to
+            add_memo(row, rule["memo"].format(to=to, was=was))
 
 
 def summarize(rows, stages):

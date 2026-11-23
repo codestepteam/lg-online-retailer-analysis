@@ -123,6 +123,11 @@ class Extract(unittest.TestCase):
         html = f'<script type="application/ld+json">{json.dumps(data)}</script>'
         self.assertEqual(s3.category_path_of(html), "AGD > Akcesoria AGD")
 
+    def test_breadcrumb_html_codes_are_decoded(self):
+        """11-24 ALZA: 분류 이름이 'Př&#237;slušenstv&#237;'처럼 HTML 기호로 와서 부속품 규칙이 안 걸렸다."""
+        data = {"@type": "BreadcrumbList", "itemListElement": [{"name": "Sušičky"}, {"name": "Př&#237;slušenstv&#237; pro sušičky"}]}
+        self.assertEqual(s3.category_path_of(f'<script type="application/ld+json">{json.dumps(data)}</script>'), "Sušičky > Příslušenství pro sušičky")
+
     def test_breadcrumb_inside_graph(self):
         data = {"@graph": [{"@type": "Product"}, {"@type": "BreadcrumbList", "itemListElement": [{"name": "A"}]}]}
         self.assertEqual(s3.category_path_of(f'<script type="application/ld+json">{json.dumps(data)}</script>'), "A")

@@ -5,7 +5,9 @@
 // 진행 확인: window.__mg   끝나면: mgSubmit('magalu')  → receiver.py가 magalu.json으로 저장
 (() => {
   const PREFIX = 'https://magazineluiza.com.br/';
-  const list = JSON.parse(decodeURIComponent(location.hash.slice('#list='.length)));
+  // 사이트가 첫 화면을 그리며 주소 # 뒤를 지울 수 있어(11-24 Lazada), 처음 열린 주소(navigation 기록)에서도 목록을 찾는다
+  const listFrom = () => { for (const u of [location.href, (performance.getEntriesByType('navigation')[0] || {}).name || '']) { const i = u.indexOf('#list='); if (i >= 0) return JSON.parse(decodeURIComponent(u.slice(i + 6))); } throw new Error('#list= 목록이 없습니다'); };
+  const list = listFrom();
   const S = window.__mg = {queue: list.map(p => ({url: PREFIX + p, tries: 0})), results: [], failed: [], workers: 0, target: 6, max: 5,
                            blocks: 0, okStreak: 0, pausedUntil: 0, started: Date.now(), log: []};
   const sleep = ms => new Promise(r => setTimeout(r, ms));

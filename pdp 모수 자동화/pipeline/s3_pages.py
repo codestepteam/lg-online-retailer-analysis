@@ -149,8 +149,8 @@ def structured_path_of(html):
             for element in node["itemListElement"]:
                 item = element.get("item") if isinstance(element, dict) else None
                 name = (element.get("name") if isinstance(element, dict) else "") or (item.get("name") if isinstance(item, dict) else "")
-                if name:
-                    names.append(str(name).strip())
+                if name:  # ALZA는 이름을 'Př&#237;slušenstv&#237;'처럼 HTML 기호로 적어 둔다(11-24: 부속품 규칙이 안 걸렸음)
+                    names.append(unescape(str(name)).strip())
             if names:
                 return " > ".join(names)
     return ""

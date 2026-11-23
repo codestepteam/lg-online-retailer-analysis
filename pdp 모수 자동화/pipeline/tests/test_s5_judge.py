@@ -90,6 +90,14 @@ class PageAndSeller(unittest.TestCase):
         self.assertEqual(kept[0], s2.KEEP)
         self.assertEqual(judged(row(), page(category_path="Cuisson"), seller("Alza", "직판"))[0], s2.KEEP)  # 다른 리테일러에는 적용 안 함
 
+    def test_magalu_unavailable_is_out_of_stock_with_its_own_reason(self):
+        """D169: Magalu Produto indisponível(판매 불가)은 품절로 빼고 사유에 그 문구를 쓴다. 외부 판매자는 판매자 단계에서 먼저 빠진다(D108)."""
+        item = row(retailer="MAGAZINELUIZA", country="Brazil")
+        result = judged(item, page("품절"), seller("Magalu", "직판"))
+        self.assertEqual(result[:3], (s2.EXCLUDE, "④품절", "상품 화면에 Produto indisponível(판매 불가) 표시"))
+        self.assertEqual(judged(row(retailer="MAGAZINELUIZA", country="Brazil"), page("품절"), seller("Loja X", "외부판매자"))[1], "③리리부")
+        self.assertEqual(judged(row(retailer="EXTRA", country="Saudi Arabia"), page("품절"), seller("eXtra", "직판"))[2], "상품 화면에 품절 두 문구 표시")
+
     def test_momoshop_unavailable_notice_is_missing_page(self):
         result = judged(row(retailer="MOMOSHOP", country="Taiwan"), page("없음(商品目前無展售)"), None)
         self.assertEqual(result[:2], (s2.EXCLUDE, "④페이지없음"))
@@ -98,12 +106,44 @@ class PageAndSeller(unittest.TestCase):
         result = judged(row(retailer="ALZA"), page(category_path="Domácí spotřebiče > Příslušenství"), seller("Alza", "직판"))
         self.assertEqual(result[:2], (s2.EXCLUDE, "③리리부"))
         self.assertEqual(judged(row(retailer="ALZA"), page(category_path="Lednice"), seller("Alza", "직판"))[0], s2.KEEP)
+        # 11-24: 이미 저장된 경로에 HTML 기호가 남아 있어도 풀고 비교한다
+        coded = judged(row(retailer="ALZA"), page(category_path="Sušičky > Př&#237;slušenstv&#237; pro sušičky"), seller("Alza", "직판"))
+        self.assertEqual(coded[:2], (s2.EXCLUDE, "③리리부"))
+        # 11-24 사용자 결정(검토 5번): eXtra 화면 보호 필름, Elgiganten 석회 제거제. 같은 리테일러의 실제 가전 분류는 남김
+        for retailer, country, accessory, appliance in (
+                ("EXTRA", "Saudi Arabia", "الجوالات و الأجهزة اللوحية > إكسسوارات > واقي الشاشة", "الأجهزة المنزلية الكبيرة > ثلاجات"),
+                ("ELGIGANTEN", "Sweden", "Vitvaror > Tillbehör till Vitvaror > Tillbehör till Diskmaskin", "Vitvaror > Kyl & Frys > Kylskåp")):
+            with self.subTest(retailer=retailer):
+                self.assertEqual(judged(row(retailer=retailer, country=country), page(category_path=accessory), seller("Shop", "직판"))[:2], (s2.EXCLUDE, "③리리부"))
+                self.assertEqual(judged(row(retailer=retailer, country=country), page(category_path=appliance), seller("Shop", "직판"))[0], s2.KEEP)
 
     def test_row_values_are_filled(self):
         item = row()
         s5.judge_row(item, page(final_url="https://x/final"), seller("Alza", "직판", "e" * 300), SETTINGS)
         self.assertEqual((item["페이지상태"], item["실제URL"], item["판매자"], len(item["판매자근거"])), ("정상", "https://x/final", "Alza", 200))
 
+
+
+class CategoryByName(unittest.TestCase):
+    def test_search_rows_take_category_from_name(self):
+        """11-24 사용자 결정: 세탁기, 세탁건조기, 세탁기와 건조기 묶음은 W/M, 건조기만이면 DRY. 단어가 없으면, 냉장고 검색 행과 OSM 행은 그대로."""
+        cases = [("DRY", "ال جى غسالة ملابس 20 كيلو F0Z8DYP24", "W/M"),                       # Cairo Sales 건조기 검색어의 세탁기
+                 ("DRY", "ال جى غسالة ملابس 20 كيلو بالمجفف 10 كيلو F0Z8DRP24", "W/M"),        # 세탁건조기
+                 ("DRY", "إل جى مجفف بمضخة حرارية سعة 10 كيلو RH10X54V2NP", "DRY"),
+                 ("W/M", "Suszarka Bosch Serie 6 WQG1417EPL 61,3cm 9kg", "DRY"),               # RTV 세탁기 검색어의 건조기
+                 ("DRY", "Pralko-suszarka do zabudowy ELECTROLUX EW7WN368SPI", "W/M"),
+                 ("DRY", "Pralka SAMSUNG WW90DG6U85LBU4 + Suszarka SAMSUNG DV9XDG6845LBU4", "W/M"),  # 묶음
+                 ("W/M", "SAMSUNG WW90DG6U25LKU3 + Samsung DV90DG6845LKU3 + Samsung Stapelkit Wasmaschine Droger", "W/M"),
+                 ("W/M", "LG F2DV5S7S1E mosó- és szárítógép", "W/M"),                         # 헝가리 세탁건조기
+                 ("W/M", "LAV SECH WD90T654DBN/MF 9/6KG 1400T INOX SAMSUNG", "W/M"),           # 모로코 세탁건조기
+                 ("W/M", "LG WashTower WT1210BBF", "W/M"),                                    # 단어 없음
+                 ("REF", "Suszarka Bosch WQG1417EPL", "REF")]
+        rows = [row(str(number), 상품명=name, 제품군=was) for number, (was, name, _) in enumerate(cases, start=1)]
+        rows.append(row("99", 상품명="Suszarka Bosch WQG1417EPL", 제품군="W/M", 흐름=s2.OSM_FLOW))
+        s5.relabel_categories(rows, SETTINGS["category_by_name"])
+        self.assertEqual([item["제품군"] for item in rows], [to for _, _, to in cases] + ["W/M"])
+        self.assertEqual(rows[0]["메모"], "상품명 기준 제품군 W/M(검색어 제품군 DRY, 11-24 사용자 결정)")
+        self.assertEqual(rows[2]["메모"], "")
 
 
 class TailReopen(unittest.TestCase):
