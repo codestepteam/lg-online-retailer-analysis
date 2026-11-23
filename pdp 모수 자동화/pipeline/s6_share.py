@@ -4,6 +4,7 @@
 import glob
 import json
 import os
+import re
 import tempfile
 from collections import Counter
 from datetime import date
@@ -22,6 +23,13 @@ LINK_COLUMNS = ("확인 요청 URL", "접속 후 URL")
 MAX_LINKS = 65530  # 엑셀 한 시트에 넣을 수 있는 링크 수 한도
 URL_WIDTH, MAX_WIDTH, NAME_WIDTH = 45, 40, 30
 HEADER_FILL, EXCLUDED_FILL = "D9E1F2", "EDEDED"
+# D168: 그 회차에 관찰한 값만 쓴다. 이 세 열에 지난 회차(전월, 연습 회차) 관찰을 뜻하는 말이 있으면 실패한다.
+PAST_CHECK_COLUMNS = ("판매자근거", "메모", "제외사유")
+PAST_PHRASES = ("연습 회차", "지난 회차", "이전 회차", "전월", "화면 아님", "화면 확인값")
+PAST_MONTH_WORDS = r"(?:화면|확인|관찰|판정|값)"  # '10월 상품별 화면'처럼 지난달 이름 바로 뒤에 관찰을 뜻하는 말
+# '11-18', '2026-11-18' 같은 날짜. 바로 뒤가 '결정'이나 '사용자 결정'이면 결정한 날이라 관찰 날짜로 보지 않는다('10-29 사용자 결정').
+DATE_PATTERN = re.compile(r"(?<![\d.-])(?:(\d{4})-)?(\d{1,2})-(\d{1,2})(?![\d-])(?!\s*(?:사용자\s*)?결정)")
+PAGES_NAME = "pages.jsonl"
 
 
 def to_share(rows, spec):
@@ -136,8 +144,50 @@ def write_share(path, columns, rows, overwrite=False):
     return []
 
 
-def check_rows(columns, rows, spec, file_format="csv"):
-    """공유용 파일 약속을 검사해 문제 목록을 돌려준다."""
+def previous_month(month):
+    year, number = (int(part) for part in month.split("-"))
+    return (year - 1, 12) if number == 1 else (year, number - 1)
+
+
+def past_observation(value, month=None, observed_since=None):
+    """D168: 값에 지난 회차 관찰을 뜻하는 말이 있으면 그 말을, 없으면 ''을 돌려준다.
+    month(YYYY-MM)가 있으면 지난달 이름 뒤 관찰 말('10월 상품별 화면')과 지난달 날짜를 찾는다.
+    observed_since(date, 이번 회차 페이지를 처음 연 날)가 있으면 그보다 앞선 날짜('11-18' 연습 회차)도 찾는다. 결정한 날은 빼고 본다."""
+    phrase = next((item for item in PAST_PHRASES if item in value), "")
+    if phrase or not month:
+        return phrase
+    run_year, run_month = (int(part) for part in month.split("-"))
+    _, last = previous_month(month)
+    found = re.search(rf"(?<!\d){last}월[^,;()]{{0,10}}{PAST_MONTH_WORDS}", value)
+    if found:
+        return found.group(0)
+    for match in DATE_PATTERN.finditer(value):
+        year, number, day = match.groups()
+        number, day = int(number), int(day)
+        if not (1 <= number <= 12 and 1 <= day <= 31):
+            continue
+        year = int(year) if year else (run_year if number <= run_month else run_year - 1)
+        try:
+            seen = date(year, number, day)
+        except ValueError:
+            continue
+        if (year, number) < (run_year, run_month) or (observed_since and seen < observed_since):
+            return match.group(0)
+    return ""
+
+
+def observed_since_of(run):
+    """이번 회차에 S3가 페이지를 처음 연 날(pages.jsonl의 fetched_at 중 가장 이른 날). 기록이 없으면 None."""
+    path = run.sub("judgments") / PAGES_NAME
+    if not path.exists():
+        return None
+    days = [json.loads(line).get("fetched_at", "")[:10] for line in path.open(encoding="utf-8") if line.strip()]
+    days = sorted(day for day in days if re.fullmatch(r"\d{4}-\d{2}-\d{2}", day))
+    return date.fromisoformat(days[0]) if days else None
+
+
+def check_rows(columns, rows, spec, file_format="csv", month=None, observed_since=None):
+    """공유용 파일 약속을 검사해 문제 목록을 돌려준다. month, observed_since는 D168 지난 회차 관찰 검사의 기준이다(past_observation)."""
     problems = []
     if tuple(columns) != spec.columns_for(file_format):
         problems.append("열 이름·순서가 output.json과 다름")
@@ -159,11 +209,15 @@ def check_rows(columns, rows, spec, file_format="csv"):
                 problems.append(f"행 {number}: {name} 값 {row[name]}이 {rule['from']} 값 {row[rule['from']]}과 맞지 않음")
         if any(old in value for old in spec.share_wording for value in row.values()):
             problems.append(f"행 {number}: 공유용에 쓰면 안 되는 표현이 남음")
+        for column in PAST_CHECK_COLUMNS:
+            word = past_observation(row.get(column, ""), month, observed_since)
+            if word:
+                problems.append(f"행 {number}: {column}에 지난 회차 관찰을 뜻하는 말 '{word}'이 있음(D168, 이번 회차 화면으로 다시 확인)")
     return problems
 
 
-def verification(path, columns, rows, spec):
-    problems = check_rows(columns, rows, spec, file_format(path))
+def verification(path, columns, rows, spec, month=None, observed_since=None):
+    problems = check_rows(columns, rows, spec, file_format(path), month, observed_since)
     return {"file": Path(path).name, "sha256": sha256_file(path), "rows": len(rows), "columns": len(columns),
             "status": dict(Counter(row[STATUS_COLUMN] for row in rows)), "stages": dict(Counter(row[STAGE_COLUMN] for row in rows if row[STAGE_COLUMN])),
             "problems": problems[:50], "problem_count": len(problems), "passed": not problems}
@@ -214,7 +268,7 @@ def main(argv):
     written_columns, written = read_table(output)  # 쓴 파일을 다시 읽어 검사한다
     if written != [{column: row[column] for column in columns} for row in shared]:
         raise ConfigError(f"쓴 공유본을 다시 읽은 값이 만든 값과 다릅니다: {output.name}")
-    record = verification(output, written_columns, written, spec)
+    record = verification(output, written_columns, written, spec, args.month, observed_since_of(run))
     save_verification(final / VERIFY_NAME, 1, record)
     (final / READ_NAME).write_text(read_section(record, 1, args.month, "새 달 첫 결과"), encoding="utf-8")
     logger.info("S6 끝: %s, 문제 %d건", output.name, record["problem_count"])

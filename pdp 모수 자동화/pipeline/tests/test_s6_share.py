@@ -88,6 +88,46 @@ class Check(unittest.TestCase):
     def test_wrong_columns_are_caught(self):
         self.assertTrue(s6.check_rows(["행번호"], [shared(1)], SPEC))
 
+    def november(self, *rows):
+        return s6.check_rows(list(SPEC.all_share_columns), list(rows), SPEC, month="2026-11", observed_since=s6.date(2026, 11, 23))
+
+    def test_past_run_observation_is_caught(self):
+        """D168: 판매자근거, 메모, 제외사유에 지난 회차 관찰을 뜻하는 말이 있으면 실패한다(11월 Lazada 478행에 10월 값이 들어갔던 일)."""
+        cases = [
+            {"판매자근거": "10월 상품별 화면 확인값(11월 화면 아님): Power Buy"},
+            {"판매자근거": "11-18 연습 회차 sellers_manual.csv 판정"},
+            {"판매자근거": "11-18 내장 브라우저 상품 화면 판매자 칸: LG"},
+            {"메모": "10월 화면 기준 외부판매자"},
+            {"메모": "판매자 2026-10-28 확인"},
+        ]
+        for fields in cases:
+            with self.subTest(fields=fields):
+                problems = self.november(shared(1, **fields))
+                self.assertEqual(len(problems), 1)
+                self.assertIn("D168", problems[0])
+        self.assertTrue(self.november(shared(1, "제외", 제외단계="③리리부", 제외사유="전월 판매자 기준 외부 판매자")))
+
+    def test_this_run_and_decision_dates_pass(self):
+        """이번 회차 관찰 날짜와 결정한 날('10-29 사용자 결정', '2026-11-06 결정')은 걸리지 않는다."""
+        self.assertEqual(self.november(
+            shared(1, 판매자근거="11-24 내장 브라우저 상품 화면 판매자 칸: LG (상점 /shop/lg/)", 메모="단독 냉동고(냉장고에 포함, 10-29 사용자 결정)"),
+            shared(2, "제외", 제외단계="③리리부", 제외사유="URL에 리셀 단어 -bazar-(두레이 #60, 2026-11-06 결정)", 메모="상품명 기준 W/M(11-24 사용자 결정)"),
+            shared(3, 판매자근거="메타 itemprop=seller \"DARTY\" / 상태 NewCondition / InStock"),
+        ), [])
+
+    def test_without_month_only_phrases_are_checked(self):
+        """회차를 모르면(다음 버전 만들기 등) 날짜는 보지 않고 '연습 회차' 같은 말만 본다."""
+        self.assertEqual(self.problems(shared(1, 판매자근거="11-18 내장 브라우저")), [])
+        self.assertTrue(self.problems(shared(1, 판매자근거="연습 회차 판정")))
+
+    def test_observed_since_comes_from_pages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run = common.RunPaths("2026-11", Path(folder)).create()
+            self.assertIsNone(s6.observed_since_of(run))
+            lines = [{"fetched_at": "2026-11-24T01:00:00Z"}, {"fetched_at": "2026-11-23T17:10:39Z"}, {"fetched_at": ""}]
+            (run.sub("judgments") / s6.PAGES_NAME).write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+            self.assertEqual(s6.observed_since_of(run), s6.date(2026, 11, 23))
+
 
 @unittest.skipUnless(V5.exists(), "10월 파일이 없습니다")
 class October(unittest.TestCase):
