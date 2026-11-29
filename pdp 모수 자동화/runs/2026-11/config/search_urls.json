@@ -605,7 +605,8 @@
       "october_total_location": "h1 결과 수, 위·아래 عرض 시작 - 끝 من 전체 منتجات",
       "october_end_condition": "다음 링크 없음·범위 끝=전체 수; 화면 active.current로 페이지 번호 확인",
       "october_status": "끝 페이지 및 상한 확인",
-      "search_method": "zyte_html",
+      "search_method": "zyte_html_post",
+      "_search_method": "D177(2026-11-25): 여러 단어 검색어의 GET 주소는 사이트(LiteSpeed)가 403으로 막는다(D157). 같은 검색 조건을 POST 본문으로 보내면 200이다(동료 PLP 수집 f7e59112e와 같은 방식). 11-25 시험: 정상이던 검색어 5개는 같은 시각 GET과 POST의 카드 주소, 순서, 전체 수가 모두 같았고, ثلاجات 2 باب(2도어 냉장고)는 POST로 24쪽 281장을 끝까지 받았다",
       "october_arrivals": {
         "376": "",
         "377": "https://cairosales.com/ar/find?search_query=%D8%AB%D9%84%D8%A7%D8%AC%D8%A7%D8%AA+Side+by+Side",
@@ -738,6 +739,10 @@
     "methods": {
       "zyte_html": {
         "httpResponseBody": true
+      },
+      "zyte_html_post": {
+        "httpResponseBody": true,
+        "httpRequestMethod": "POST"
       },
       "zyte_browser": {
         "browserHtml": true
