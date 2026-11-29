@@ -3,6 +3,7 @@
 세 가지 실행이 있다. 모두 --dry-run이 기본이고 --run을 줘야 Zyte를 부른다.
 - 인자 없음: 본 수집. candidates/search_cards.csv(14열), search_reconcile.csv(27열)를 만든다.
 - --retailer '국가|리테일러': 본 수집을 한 곳만 한다. 두 후보 파일에서 그 곳 행만 새로 바꾸고 다른 곳 행은 둔다(2026-11-23 사용자 요청).
+  --rows 379,380을 더하면 그 곳 안에서도 이 엑셀행번호만 받고 바꾼다(D177, 2026-11-25 Cairo Sales 막힌 검색어 5개). 이미 있는 행이라 --force가 필요하다.
 - --sample: 시험 수집. 곳마다 검색어 1개 × 앞 2페이지만 받아 10월과 비교한다. 후보 파일은 만들지 않는다.
 - --probe: WP1-1 방식 실험(12곳 × 3방식 × 1페이지, 재시도 없음).
 """
@@ -87,8 +88,20 @@ def october_samples(probe):
     return {row["엑셀행번호"]: {"total": row["최종표시전체수"], "cards": int(row["최종저장카드수"] or 0), "links": links.get(row["엑셀행번호"], [])} for row in reconcile}
 
 
+def is_form_post(mode):
+    return mode.get("httpRequestMethod") == "POST"
+
+
 def payload_for(url, geolocation, mode):
-    return {"url": url, "geolocation": geolocation, **mode}
+    """POST 방식은 주소의 검색 조건(? 뒤 글자)을 그대로 본문으로 옮겨 보낸다(D177, Cairo Sales).
+
+    11-25 시험: 여러 단어 검색어의 GET 주소는 403이고, 같은 조건을 POST 본문으로 보내면 200이었다. 쪽 번호(p=N)도 본문에 넣으면 그 쪽이 왔다.
+    """
+    if not is_form_post(mode):
+        return {"url": url, "geolocation": geolocation, **mode}
+    parts = urlsplit(url)
+    return {"url": urlunsplit(parts._replace(query="", fragment="")), "geolocation": geolocation, **mode, "httpRequestText": parts.query,
+            "customHttpRequestHeaders": [{"name": "Content-Type", "value": "application/x-www-form-urlencoded"}]}
 
 
 def plan_requests(terms, settings):
@@ -291,14 +304,16 @@ def fetch_page(url, retailer, page, settings, key, post=None):
     post = post or zyte_post  # 기본값으로 묶으면 테스트의 가짜 호출이 먹히지 않아 실제로 나간다
     collection, probe = settings["collection"], settings["probe"]
     url = apply_query_filters(url, retailer)
-    payload = payload_for(url, retailer["zyte_geolocation"], collection["methods"][retailer["search_method"]])
+    mode = collection["methods"][retailer["search_method"]]
+    payload = payload_for(url, retailer["zyte_geolocation"], mode)
     problem, empty_later, partial = "", None, None
     for attempt in range(1, collection["retries"] + 2):
         status, body = post(payload, key, probe["api_url"], probe["timeout_seconds"])
         html = page_html(body)
         problem = page_problem(status, body, html, probe)
         if problem is None:
-            final_url = body.get("url", url)
+            # POST 응답의 주소에는 검색 조건이 없다(/ar/find). 다음 쪽 주소를 만들 수 있게 보낸 조건을 담은 주소를 남긴다.
+            final_url = url if is_form_post(mode) else body.get("url", url)
             if not query_filters_match(final_url, retailer):
                 problem = "응답 도착 URL에서 필수 직판 검색 조건이 사라짐"
                 continue
@@ -341,8 +356,10 @@ def collect_term(retailer, term, settings, fetch, log, max_pages=None, write_loc
     saved, pages, stop, last_links, raw_count = [], [], "max_pages", None, 0
     scroll_only = retailer["pagination"]["kind"] == "infinite_scroll"
     last_page = 1 if scroll_only else (max_pages or settings["collection"]["max_pages_per_term"])
+    # POST 방식은 GET 때 받은 쪽 기록을 이어 쓰지 않는다(D177: 11-23 GET 1쪽과 11-25 POST 2쪽 이후가 섞이지 않게).
+    method_tag = f"|{retailer['search_method']}" if is_form_post(settings["collection"]["methods"][retailer["search_method"]]) else ""
     for page in range(1, last_page + 1):
-        key = request_cache_key(f"{term['excel_row']}|{page}", retailer, start)
+        key = request_cache_key(f"{term['excel_row']}|{page}", retailer, start) + method_tag
         with lock:
             record = log.records[key] if log.done(key) else None
         if record is None:
@@ -493,18 +510,20 @@ def sample_terms(terms, settings):
     return chosen
 
 
-def render_collection_preview(month, planned, manual, settings, pricing, sample, key=None):
+def render_collection_preview(month, planned, manual, settings, pricing, sample, key=None, rows=None):
     collection = settings["collection"]
     expanded = [{"payload": collection["methods"][item["retailer"]["search_method"]]} for item in planned for _ in range(item["pages"])]
     http, browser, low, high = estimate(expanded, pricing)
     methods = "; ".join(f"{name} = {json.dumps(mode, ensure_ascii=False)}" for name, mode in collection["methods"].items())
+    row_text = ",".join(sorted(rows, key=int)) if rows else ""
     purpose = ("곳마다 검색어 1개·앞 2페이지만 받아, 고친 시작 주소·카드 규칙·페이지 넘김이 실제로 되는지 10월과 비교한다" if sample
+               else f"{key}의 엑셀행번호 {row_text} 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056). 후보 파일에서 이 행만 바꾼다(D177)" if rows
                else f"{key}의 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056). 후보 파일에서 이 곳 행만 바꾼다" if key
                else "OSM에 없는 12곳의 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056)")
     sends = [("주소(url)", "검색어별 검색 결과 주소. 아래 표에 곳별 첫 주소 예시"), ("지역(geolocation)", "리테일러 국가 코드"), ("방식", methods), ("인증", "`.env`의 Zyte 키를 인증 머리글로만 보냄. 파일·로그에는 안 남김")]
     scale = (f"예상 {len(expanded):,}요청(HTML {http:,}, 브라우저 {browser:,}). 요청 수는 10월 페이지 수 기준 예상이며 실제는 달라질 수 있음. 페이지마다 최대 {collection['retries']}회 재시도. 공개 단가로 약 ${low:.2f} ~ ${high:.2f}. 묶음은 사이트별로 정해져 모름. "
              "확장 지역·브라우저 동작의 추가 금액은 공개 문서에 없어 이 금액은 최소치. 성공 응답만 과금")
-    flag = " --sample" if sample else f" --retailer '{key}'" if key else ""
+    flag = " --sample" if sample else f" --retailer '{key}'" + (f" --rows {row_text} --force" if rows else "") if key else ""
     text = call_preview("Zyte (검색 " + ("시험 수집" if sample else "본 수집") + ", WP1-3)", purpose, sends, scale, [COLLECT_COMMAND.format(month=month, flag=flag)])
     rows = ["", "| 국가 | 리테일러 | 검색어 수 | 예상 페이지 | 방식 | 지역 | 첫 주소 예시 |", "| --- | --- | --- | --- | --- | --- | --- |"]
     grouped = defaultdict(list)
@@ -646,21 +665,33 @@ def terms_of(terms, key):
     return chosen
 
 
-def merge_rows(path, columns, new_rows, key, overwrite):
-    """한 곳만 수집했을 때: 기존 파일에서 그 곳 행만 새 행으로 바꾸고 다른 곳 행은 그대로 둔다."""
-    country, retailer = key.split("|", 1)
+def parse_rows(text, terms):
+    """--rows 값('379,380')을 엑셀행번호 묶음으로 바꾼다. 고른 곳의 검색어에 없는 번호는 받지 않는다."""
+    rows = {part.strip() for part in text.split(",") if part.strip()}
+    missing = sorted(rows - {str(term["excel_row"]) for term in terms}, key=int)
+    if not rows or missing:
+        raise ConfigError(f"--rows에 이 곳 검색어가 아닌 엑셀행번호가 있습니다: {', '.join(missing) or '(비어 있음)'}")
+    return rows
+
+
+def is_target(row, key, rows=None):
+    """한 곳(그리고 --rows를 줬으면 그 엑셀행번호)에 속하는 후보 행인지."""
+    return (row["국가"], row["리테일러"]) == tuple(key.split("|", 1)) and (rows is None or row["엑셀행번호"] in rows)
+
+
+def merge_rows(path, columns, new_rows, key, overwrite, rows=None):
+    """한 곳만 수집했을 때: 기존 파일에서 그 곳 행만 새 행으로 바꾸고 다른 곳 행은 그대로 둔다. rows를 주면 그 곳 안에서도 그 엑셀행번호만 바꾼다(D177)."""
     old = read_csv(path)[1] if path.exists() else []
-    if any((row["국가"], row["리테일러"]) == (country, retailer) for row in old) and not overwrite:
+    if any(is_target(row, key, rows) for row in old) and not overwrite:
         raise FileExistsError(f"{path}에 이미 {key} 행이 있습니다. 다시 받으려면 --force")
-    kept = [row for row in old if (row["국가"], row["리테일러"]) != (country, retailer)]
+    kept = [row for row in old if not is_target(row, key, rows)]
     write_csv(path, columns, kept + new_rows, overwrite=True)
 
 
-def retailer_done(path, key):
+def retailer_done(path, key, rows=None):
     if not path.exists():
         return False
-    country, retailer = key.split("|", 1)
-    return any((row["국가"], row["리테일러"]) == (country, retailer) for row in read_csv(path)[1])
+    return any(is_target(row, key, rows) for row in read_csv(path)[1])
 
 
 def main(argv):
@@ -668,11 +699,14 @@ def main(argv):
     parser.add_argument("--probe", action="store_true", help="WP1-1 방식 실험(12곳 × 3방식)")
     parser.add_argument("--sample", action="store_true", help="곳마다 검색어 1개 × 앞 2페이지 시험 수집(후보 파일은 만들지 않음)")
     parser.add_argument("--retailer", help="본 수집을 한 곳만 한다. '국가|리테일러'(예: 'Netherlands|MEDIAMARKT') 또는 한 곳으로 정해지는 리테일러 이름. 결과는 후보 파일의 그 곳 행만 바꾼다")
+    parser.add_argument("--rows", help="--retailer와 함께, 그 곳 검색어 중 이 엑셀행번호만 받고 후보 파일에서도 이 행만 바꾼다(쉼표로 구분, 예: 379,380)")
     args = parser.parse_args(argv)
     if args.probe and args.sample:
         raise ConfigError("--probe와 --sample은 함께 쓸 수 없습니다")
     if args.retailer and (args.probe or args.sample):
         raise ConfigError("--retailer는 본 수집에만 씁니다(--probe, --sample과 함께 쓸 수 없음)")
+    if args.rows and not args.retailer:
+        raise ConfigError("--rows는 --retailer와 함께 씁니다")
     run = RunPaths(args.month).create()
     logger = get_logger(run, "s1b")
     settings = load_config(run, "search_urls")
@@ -682,16 +716,19 @@ def main(argv):
     terms = load_config(run, "search_terms")["terms"]
     key = retailer_key(args.retailer, settings) if args.retailer else None
     selected = sample_terms(terms, settings) if args.sample else terms_of(terms, key) if key else terms
+    rows = parse_rows(args.rows, selected) if args.rows else None
+    if rows:
+        selected = [term for term in selected if str(term["excel_row"]) in rows]
     planned, manual = plan_collection(selected, settings, args.sample)
-    preview = render_collection_preview(args.month, planned, manual, settings, pricing, args.sample, key)
+    preview = render_collection_preview(args.month, planned, manual, settings, pricing, args.sample, key, rows)
     if not args.live:
         print(preview)
         return 0
     folder = run.sub("candidates")
     outputs = [folder / CARDS_NAME, folder / RECONCILE_NAME]
-    if key and not args.force and retailer_done(outputs[1], key):
+    if key and not args.force and retailer_done(outputs[1], key, rows):
         validate_existing_cards(outputs[0], settings)
-        logger.info("이미 있어 건너뜁니다: %s (%s)", key, outputs[1])
+        logger.info("이미 있어 건너뜁니다: %s %s (%s)", key, args.rows or "", outputs[1])
         return 0
     if not key and not args.sample and outputs_ready(outputs, args.force):
         validate_existing_cards(outputs[0], settings)
@@ -708,8 +745,8 @@ def main(argv):
     cards = [row for outcome in outcomes for row in card_rows(outcome)]
     reconcile = [reconcile_row(outcome, limit) for outcome in outcomes]
     if key:
-        merge_rows(outputs[0], list(CARD_COLUMNS), cards, key, args.force)
-        merge_rows(outputs[1], list(RECONCILE_COLUMNS), reconcile, key, args.force)
+        merge_rows(outputs[0], list(CARD_COLUMNS), cards, key, args.force, rows)
+        merge_rows(outputs[1], list(RECONCILE_COLUMNS), reconcile, key, args.force, rows)
     else:
         write_csv(outputs[0], list(CARD_COLUMNS), cards, overwrite=args.force)
         write_csv(outputs[1], list(RECONCILE_COLUMNS), reconcile, overwrite=args.force)

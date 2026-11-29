@@ -600,3 +600,82 @@ class InterleavedOrder(unittest.TestCase):
         order = s1b.interleaved_order(planned)
         self.assertEqual(order, [0, 3, 4, 1, 5, 2])
         self.assertEqual(sorted(order), list(range(len(planned))))
+
+
+class CairoPost(unittest.TestCase):
+    """D177(2026-11-25): Cairo Sales는 검색 조건을 POST 본문으로 보내고, GET 때 받은 쪽 기록을 이어 쓰지 않는다."""
+    retailer = shop("Egypt|Cairo Sales")
+    url = "https://cairosales.com/ar/find?search_query=%D8%AB%D9%84%D8%A7%D8%AC%D8%A7%D8%AA+2+%D8%A8%D8%A7%D8%A8&p=2"
+
+    def page(self, links, has_next):
+        items = "".join(f'<li><a class="product-name" href="/ar/p/{link}.html">{link}</a></li>' for link in links)
+        nav = '<ul class="pagination"><li class="pagination_next"><a href="#">next</a></li></ul>' if has_next else ""
+        return f'<div id="center_column"><ul class="product_list">{items}</ul>{nav}</div>'
+
+    def answer(self, html):
+        return 200, {"url": "https://cairosales.com/ar/find", "statusCode": 200, "httpResponseBody": base64.b64encode(html.encode()).decode()}
+
+    def test_cairo_uses_post_method(self):
+        self.assertEqual(self.retailer["search_method"], "zyte_html_post")
+
+    def test_query_moves_to_body_and_get_is_unchanged(self):
+        payload = s1b.payload_for(self.url, "EG", SETTINGS["collection"]["methods"]["zyte_html_post"])
+        self.assertEqual(payload["url"], "https://cairosales.com/ar/find")
+        self.assertEqual((payload["httpRequestMethod"], payload["httpRequestText"]), ("POST", self.url.split("?", 1)[1]))
+        self.assertIn({"name": "Content-Type", "value": "application/x-www-form-urlencoded"}, payload["customHttpRequestHeaders"])
+        self.assertEqual(s1b.payload_for(self.url, "EG", SETTINGS["collection"]["methods"]["zyte_html"]), {"url": self.url, "geolocation": "EG", "httpResponseBody": True})
+
+    def test_final_url_keeps_query_so_next_page_has_keyword(self):
+        post = mock.Mock(return_value=self.answer(self.page(["a"], True)))
+        with mock.patch("builtins.print"):
+            record = s1b.fetch_page(self.url, self.retailer, 2, SETTINGS, "k", post)
+        self.assertEqual(record["final_url"], self.url)
+        self.assertEqual(s1b.page_url(self.retailer, term(379, "Egypt", "Cairo Sales", "ثلاجات 2 باب"), 3, "s", record["final_url"]), self.url.replace("p=2", "p=3"))
+
+    def test_post_does_not_reuse_get_page_record(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        log = common.ResumeLog(Path(folder.name) / "pages.jsonl", "page_key")
+        log.append({"page_key": "379|1", "ok": True, "cards": [{"name": "old", "link": "old", "ad": "표시 없음"}], "final_url": "u", "total_display": "280", "total": 280,
+                    "has_next": True, "zero": False, "loading": 0, "collected_at": "2026-11-23T07:53:45Z", "url": "u", "attempts": 1, "problem": ""})
+        answers = [self.page(["a", "b"], True), self.page(["c"], False)]
+        fetch = mock.Mock(side_effect=lambda url, retailer, page: {"ok": True, "url": url, "final_url": url, "attempts": 1, "problem": "", "collected_at": "2026-11-25T00:00:00Z",
+                                                                    **s1b.parse_page(answers[page - 1], self.retailer["parser"], url, page)})
+        outcome = s1b.collect_term(self.retailer, term(379, "Egypt", "Cairo Sales", "ثلاجات 2 باب"), SETTINGS, fetch, log)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual([card["link"].rsplit("/", 1)[1] for card in outcome["cards"]], ["a.html", "b.html", "c.html"])
+        self.assertEqual(sorted(key for key in log.records if key != "379|1"), ["379|1|zyte_html_post", "379|2|zyte_html_post"])
+
+
+class RowsOption(unittest.TestCase):
+    """D177: --rows는 고른 곳 안에서 그 엑셀행번호만 받고 후보 파일에서도 그 행만 바꾼다."""
+    setUp, main = CollectionRun.setUp, CollectionRun.main  # 준비만 빌리고 CollectionRun의 시험은 두 번 돌리지 않는다
+
+    def test_rows_need_retailer_and_known_rows(self):
+        with self.assertRaises(common.ConfigError):
+            s1b.main(["--month", "2026-11", "--rows", "379"])
+        with self.assertRaises(common.ConfigError):
+            s1b.main(["--month", "2026-11", "--retailer", "Egypt|Cairo Sales", "--rows", "379,98"])
+
+    def test_preview_lists_only_chosen_rows(self):
+        post, shown, _ = self.main("--retailer", "Egypt|Cairo Sales", "--rows", "379,380")
+        post.assert_not_called()
+        text = shown.call_args[0][0]
+        self.assertIn("| Egypt | Cairo Sales | 2 |", text)
+        self.assertIn("--rows 379,380 --force", text)
+        self.assertIn("zyte_html_post", text)
+
+    def test_rows_run_replaces_only_those_rows(self):
+        self.main("--retailer", "Egypt|Cairo Sales", "--run")
+        self.main("--retailer", "Czech Republic|ALZA", "--run")
+        folder = self.run_paths.sub("candidates")
+        _, before = common.read_csv(folder / s1b.RECONCILE_NAME)
+        kept = [row for row in before if row["엑셀행번호"] not in ("379", "380")]
+        post, _, _ = self.main("--retailer", "Egypt|Cairo Sales", "--rows", "379,380", "--run")
+        self.assertEqual(post.call_count, 0)  # 이미 있는 행이라 --force 없이는 다시 부르지 않음
+        post, _, _ = self.main("--retailer", "Egypt|Cairo Sales", "--rows", "379,380", "--run", "--force")
+        self.assertEqual(post.call_count, 2 * 4)
+        self.assertTrue(all(call.args[0]["httpRequestMethod"] == "POST" for call in post.call_args_list))
+        _, after = common.read_csv(folder / s1b.RECONCILE_NAME)
+        self.assertEqual(Counter(row["리테일러"] for row in after), Counter(row["리테일러"] for row in before))
+        self.assertEqual([row for row in after if row["엑셀행번호"] not in ("379", "380")], kept)
