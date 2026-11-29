@@ -43,6 +43,9 @@ def to_share(rows, spec):
             value = spec.share_status_map[row[column]] if column == "판정" else row[column]
             for old, new in spec.share_wording.items():
                 value = value.replace(old, new)
+            for item in spec.share_wording_patterns:
+                if column in item["columns"]:
+                    value = re.sub(item["pattern"], item["replace"], value)
             converted[spec.share_renames.get(column, column)] = value
         for name, rule in spec.share_extra.items():
             source = converted[rule["from"]]
@@ -176,6 +179,17 @@ def past_observation(value, month=None, observed_since=None):
     return ""
 
 
+def past_problems(rows, month=None, observed_since=None):
+    """D168 검사를 내부판 행에 한다. 공유본은 작업 메모의 날짜('11-18 내장 브라우저')를 지우므로(share_wording_patterns) 바꾸기 전에 봐야 한다."""
+    problems = []
+    for row in rows:
+        for column in PAST_CHECK_COLUMNS:
+            word = past_observation(row.get(column, ""), month, observed_since)
+            if word:
+                problems.append(f"내부판 행 {row.get('행번호', '?')}: {column}에 지난 회차 관찰을 뜻하는 말 '{word}'이 있음(D168, 이번 회차 화면으로 다시 확인)")
+    return problems
+
+
 def observed_since_of(run):
     """이번 회차에 S3가 페이지를 처음 연 날(pages.jsonl의 fetched_at 중 가장 이른 날). 기록이 없으면 None."""
     path = run.sub("judgments") / PAGES_NAME
@@ -209,6 +223,9 @@ def check_rows(columns, rows, spec, file_format="csv", month=None, observed_sinc
                 problems.append(f"행 {number}: {name} 값 {row[name]}이 {rule['from']} 값 {row[rule['from']]}과 맞지 않음")
         if any(old in value for old in spec.share_wording for value in row.values()):
             problems.append(f"행 {number}: 공유용에 쓰면 안 되는 표현이 남음")
+        for item in spec.share_wording_patterns:
+            if any(re.search(item["pattern"], row.get(spec.share_renames.get(column, column), "")) for column in item["columns"]):
+                problems.append(f"행 {number}: 공유용에 쓰면 안 되는 작업 메모가 남음({item['pattern']})")
         for column in PAST_CHECK_COLUMNS:
             word = past_observation(row.get(column, ""), month, observed_since)
             if word:
@@ -244,11 +261,14 @@ def latest_internal(final):
 
 
 def main(argv):
-    parser = new_parser("S6 공유용 변환: 내부판 → 공유용 v1")
+    parser = new_parser("S6 공유용 변환: 내부판 → 공유용 v1(--version으로 다음 판)")
     parser.add_argument("--summary", required=True, help="파일명의 변경요지")
     parser.add_argument("--format", choices=FORMATS, default="xlsx", help="공유본 형식. csv면 예전 CSV 형식(열 순서도 예전 그대로)")
     parser.add_argument("--date", default=date.today().strftime("%Y%m%d"), help="파일명에 쓸 날짜(YYYYMMDD)")
+    parser.add_argument("--version", type=int, default=1, help="공유본 판 번호. 2 이상이면 앞 판 파일, verify.json의 앞 판 기록, READ.md의 앞 판 절을 그대로 두고 이 판을 덧붙인다(D181)")
     args = parser.parse_args(argv)
+    if args.version < 1:
+        raise ConfigError("--version은 1 이상입니다")
     run = RunPaths(args.month).create()
     logger = get_logger(run, "s6")
     spec = load_output_spec(run)
@@ -256,8 +276,13 @@ def main(argv):
     columns, rows = read_csv(latest_internal(final))
     if tuple(columns) != spec.internal_columns:
         raise ConfigError("내부판의 열이 output.json과 다릅니다")
-    output = final / share_name(spec, 1, args.summary, len(rows), args.date, args.format)
-    if outputs_ready([output, final / VERIFY_NAME, final / READ_NAME], args.force):
+    past = past_problems(rows, args.month, observed_since_of(run))
+    if past:
+        raise ConfigError(f"지난 회차 관찰값이 {len(past)}곳 있어 공유본을 만들지 않습니다: " + "; ".join(past[:5]))
+    output = final / share_name(spec, args.version, args.summary, len(rows), args.date, args.format)
+    if args.version > 1 and not list(final.glob(f"PDP모수_공유용_v{args.version - 1}_*")):
+        raise ConfigError(f"앞 판(v{args.version - 1}) 공유본이 final에 없습니다")
+    if outputs_ready([output] if args.version > 1 else [output, final / VERIFY_NAME, final / READ_NAME], args.force):
         logger.info("출력이 이미 있어 건너뜁니다(다시 하려면 --force)")
         return 0
     shared = to_share(rows, spec)
@@ -269,7 +294,13 @@ def main(argv):
     if written != [{column: row[column] for column in columns} for row in shared]:
         raise ConfigError(f"쓴 공유본을 다시 읽은 값이 만든 값과 다릅니다: {output.name}")
     record = verification(output, written_columns, written, spec, args.month, observed_since_of(run))
-    save_verification(final / VERIFY_NAME, 1, record)
-    (final / READ_NAME).write_text(read_section(record, 1, args.month, "새 달 첫 결과"), encoding="utf-8")
+    save_verification(final / VERIFY_NAME, args.version, record)
+    if args.version == 1:
+        (final / READ_NAME).write_text(read_section(record, 1, args.month, "새 달 첫 결과"), encoding="utf-8")
+    else:
+        # 같은 판을 --force로 다시 만들면 READ.md의 그 판 절을 바꿔 쓴다(절이 두 번 생기지 않게).
+        text = (final / READ_NAME).read_text(encoding="utf-8") if (final / READ_NAME).exists() else ""
+        text = re.sub(rf"## v{args.version} \(.*?(?=## v\d+ \(|\Z)", "", text, flags=re.S)
+        (final / READ_NAME).write_text(text + read_section(record, args.version, args.month, f"S2부터 다시 만든 판({args.summary})"), encoding="utf-8")
     logger.info("S6 끝: %s, 문제 %d건", output.name, record["problem_count"])
     return 0 if record["passed"] else 1

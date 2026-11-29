@@ -263,10 +263,16 @@ def check_item(item, rules, fetch, key, html_folder, done=None, post=None, sleep
     return records
 
 
-def run_checks(planned, rules, fetch, log, key, html_folder, logger, post=None, sleep=None):
-    """곳별 동시 수를 제한하며 받는다. 끝난 주소는 다시 부르지 않는다."""
+def to_open(planned, log, skip=frozenset()):
+    """이번에 Zyte로 열 주소. 끝난 주소와, 수동표가 값을 덮어쓰는 주소(skip)는 열지 않는다(D181: v1 때 막혀 수동표로 채운 Magalu 4개를 다시 열지 않게)."""
+    return [item for item in planned if item["url"] not in skip
+            and (not log.done(item["url"]) or any(not log.done(tail) for tail in tails_to_open(item, log.records[item["url"]])))]
+
+
+def run_checks(planned, rules, fetch, log, key, html_folder, logger, post=None, sleep=None, skip=frozenset()):
+    """곳별 동시 수를 제한하며 받는다. 끝난 주소와 수동표 주소는 다시 부르지 않는다."""
     finished_records = lambda item: {url: log.records[url] for url in [item["url"], *item.get("fallback_urls", [])] if log.done(url)}
-    todo = [item for item in planned if not log.done(item["url"]) or any(not log.done(tail) for tail in tails_to_open(item, log.records[item["url"]]))]
+    todo = to_open(planned, log, skip)
     random.Random(1).shuffle(todo)
     # 곳별 줄을 따로 두고, 그 곳의 동시 수에 자리가 있을 때만 작업자에게 넘긴다. 섞은 한 줄을 그대로 넘기면 차단돼 느린 곳(11-18 Magalu)의
     # 자리를 기다리는 작업자가 쌓여 전체가 그 곳 속도로 떨어졌다.
@@ -368,16 +374,22 @@ def main(argv):
     common_rules = load_config(run, "retailer_rules")["common"]
     rules, fetch = common_rules["page_status"], common_rules["page_fetch"]
     planned = plan_pages(read_csv(step1)[1], load_config(run, "targets")["targets"], rules, fetch, fallback_shops(load_config(run, "osm_query")))
+    manual_path = run.sub("judgments") / MANUAL_NAME
+    manual = read_csv(manual_path)[1] if manual_path.exists() else []
+    skip = frozenset(entry["요청URL"] for entry in manual)
+    log = ResumeLog(run.sub("logs") / LOG_NAME, "url")
+    todo = to_open(planned, log, skip)
+    opened = Counter(item["retailer"] for item in todo)
     preview = render_preview(args.month, planned, rules, fetch, load_config(run, "zyte_pricing"))
+    preview += (f"\n이번에 새로 여는 주소 {len(todo)}개({', '.join(f'{name} {count}' for name, count in sorted(opened.items())) or '없음'}). "
+                f"나머지 {len(planned) - len(todo)}개는 이미 연 기록을 다시 쓰거나 수동표({MANUAL_NAME}) 주소라 열지 않는다.\n")
     if not args.live:
         print(preview)
         return 0
-    log = ResumeLog(run.sub("logs") / LOG_NAME, "url")
-    run_checks(planned, rules, fetch, log, read_secret("ZYTE_API_KEY"), run.sub("html"), logger)
+    run_checks(planned, rules, fetch, log, read_secret("ZYTE_API_KEY"), run.sub("html"), logger, skip=skip)
     pages = build_pages(planned, log)
-    manual_path = run.sub("judgments") / MANUAL_NAME
-    if manual_path.exists():
-        pages = apply_manual(pages, read_csv(manual_path)[1])
+    if manual:
+        pages = apply_manual(pages, manual)
     pending = write_outputs(run, pages)
     logger.info("S3 끝: %d건, 상태 %s, 수동 확인 필요 %d건", len(pages), dict(Counter(page["status"] for page in pages)), len(pending))
     for row in pending:

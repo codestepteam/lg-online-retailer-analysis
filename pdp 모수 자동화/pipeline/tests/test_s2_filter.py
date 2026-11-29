@@ -231,6 +231,25 @@ class Main(unittest.TestCase):
         card_columns = ["엑셀행번호", "국가", "리테일러", "F열제품군", "J열검색어", "최종검색결과URL", "페이지번호", "카드순번", "상품명", "카드PDP링크", "광고여부", "표시된전체수", "수집시각", "접속국가"]
         common.write_csv(folder / "search_cards.csv", card_columns, [dict(zip(card_columns, ["5", "Poland", "MEDIAEXPERT", "Refrigerator", "lodówka", "u", "1", "1", "Lodówka LG", "https://www.mediaexpert.pl/lodowka-lg", "N", "1", "2026-11-02T00:00:00", "PL"]))])
 
+    def test_keep_numbers_from_previous_internal(self):
+        """D181: 앞 판과 같은 행은 앞 판 번호, 새 행은 맨 뒤 번호를 받고 번호순으로 놓인다."""
+        self.write_inputs()
+        columns = list(common.load_output_spec(self.run_paths).internal_columns)
+        assert s2.main(["--month", "2026-11"]) == 0
+        _, first = common.read_csv(self.run_paths.sub("judgments") / "step1.csv")
+        previous = [{**first[1], "행번호": "1"}, {**first[0], "행번호": "2"}, {**first[0], "URL": "https://www.otto.de/p/gone", "행번호": "3"}]
+        common.write_csv(self.run_paths.directory / "prev.csv", columns, previous)
+        self.assertEqual(s2.main(["--month", "2026-11", "--force", "--keep-numbers-from", str(self.run_paths.directory / "prev.csv")]), 0)
+        _, rows = common.read_csv(self.run_paths.sub("judgments") / "step1.csv")
+        self.assertEqual([(row["행번호"], row["흐름"]) for row in rows], [("1", s2.SEARCH_FLOW), ("2", s2.OSM_FLOW)])
+
+    def test_keep_numbers_pairs_repeats_in_order_and_puts_new_rows_last(self):
+        key = lambda url, number="": {**{name: "" for name in s2.NUMBER_KEY}, "URL": url, "행번호": number}
+        previous = [key("a", "1"), key("b", "2"), key("c", "3"), key("c", "4"), key("d", "5")]
+        rows, kept = s2.keep_numbers([key("c"), key("x"), key("a"), key("c"), key("b"), key("y")], previous)
+        self.assertEqual([(row["행번호"], row["URL"]) for row in rows], [("1", "a"), ("2", "b"), ("3", "c"), ("4", "c"), ("6", "x"), ("7", "y")])
+        self.assertEqual(kept, {"kept": 4, "new": 2, "gone": ["5"]})
+
     def test_missing_input_stops(self):
         with self.assertRaises(common.ConfigError):
             s2.main(["--month", "2026-11"])

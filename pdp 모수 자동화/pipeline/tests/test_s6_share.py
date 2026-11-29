@@ -54,6 +54,27 @@ class Convert(unittest.TestCase):
     def test_wording_is_neutral(self):
         self.assertEqual(s6.to_share([internal(판매자근거="Codex 화면: x")], SPEC)[0]["판매자근거"], "수집한 상품 화면: x")
 
+    def test_work_notes_are_removed_from_share(self):
+        """11-24 사용자 결정: 작업 도구와 날짜, '사용자 결정', 결정 번호는 공유본에서 지운다. 제품코드 속 D숫자는 건드리지 않는다."""
+        cases = [("판매자근거", "11-24 내장 브라우저 상품 화면 판매자 칸: Samsung (상점 /shop/samsung/)", "상품 화면 판매자 칸: Samsung (상점 /shop/samsung/)"),
+                 ("판매자근거", "11-24 내장 브라우저에서 상품을 열지 못함(상품 화면 없음)", "상품을 열지 못함(상품 화면 없음)"),
+                 ("판매자근거", "11-24 내장 브라우저: 옛 주소가 새 주소(/a/1)로 넘어감. 페이지 내 플래그: isMarketplaceProduct=false,isDropship=fal",
+                  "옛 주소가 새 주소(/a/1)로 넘어감, 외부 판매자 상품 아님(사이트 상품 정보)"),
+                 ("판매자근거", "마켓플레이스 표시만 있고 판매자 이름 없음(D070): x", "마켓플레이스 표시만 있고 판매자 이름 없음: x"),
+                 ("메모", "상품명 기준 제품군 W/M(검색어 제품군 DRY, 11-24 사용자 결정)", "상품명 기준 제품군 W/M(검색어 제품군 DRY)"),
+                 ("메모", "단독 냉동고(냉장고에 포함, 10-29 사용자 결정)", "단독 냉동고(냉장고에 포함)"),
+                 ("메모", "EY 검토 기준 포함: E4 브랜드 공식점(D086·D087)", "EY 검토 기준 포함: E4 브랜드 공식점"),
+                 ("메모", "묶음 상품(건조대 함께 판매, 대상 제품이 있어 유지, D052)", "묶음 상품(건조대 함께 판매, 대상 제품이 있어 유지)"),
+                 ("제외사유", "URL에 outlet(D046)", "URL에 outlet"),
+                 ("제품코드", "GR-D149", "GR-D149")]
+        for column, before, after in cases:
+            with self.subTest(before=before):
+                row = s6.to_share([internal(**{column: before})], SPEC)[0]
+                self.assertEqual(row[SPEC.share_renames.get(column, column)], after)
+                self.assertEqual(s6.check_rows(list(SPEC.all_share_columns), [row], SPEC)[:0], [])
+        left = shared(1, 메모="단독 냉동고(냉장고에 포함, 10-29 사용자 결정)")
+        self.assertTrue(any("작업 메모" in problem for problem in s6.check_rows(list(SPEC.all_share_columns), [left], SPEC)))
+
     def test_file_name_starts_at_v1(self):
         self.assertEqual(s6.share_name(SPEC, 1, "11월", 5, "20261130"), "PDP모수_공유용_v1_11월_25개국_35개리테일러_전체판정_5행_20261130.csv")
 
@@ -89,7 +110,9 @@ class Check(unittest.TestCase):
         self.assertTrue(s6.check_rows(["행번호"], [shared(1)], SPEC))
 
     def november(self, *rows):
-        return s6.check_rows(list(SPEC.all_share_columns), list(rows), SPEC, month="2026-11", observed_since=s6.date(2026, 11, 23))
+        """D168 문제만 돌려준다. 작업 메모 문구 검사(share_wording_patterns)는 test_work_notes_are_removed_from_share에서 본다."""
+        problems = s6.check_rows(list(SPEC.all_share_columns), list(rows), SPEC, month="2026-11", observed_since=s6.date(2026, 11, 23))
+        return [problem for problem in problems if "D168" in problem]
 
     def test_past_run_observation_is_caught(self):
         """D168: 판매자근거, 메모, 제외사유에 지난 회차 관찰을 뜻하는 말이 있으면 실패한다(11월 Lazada 478행에 10월 값이 들어갔던 일)."""
@@ -117,8 +140,16 @@ class Check(unittest.TestCase):
 
     def test_without_month_only_phrases_are_checked(self):
         """회차를 모르면(다음 버전 만들기 등) 날짜는 보지 않고 '연습 회차' 같은 말만 본다."""
-        self.assertEqual(self.problems(shared(1, 판매자근거="11-18 내장 브라우저")), [])
+        self.assertEqual([problem for problem in self.problems(shared(1, 판매자근거="11-18 내장 브라우저")) if "D168" in problem], [])
         self.assertTrue(self.problems(shared(1, 판매자근거="연습 회차 판정")))
+
+    def test_internal_rows_are_checked_before_wording(self):
+        """공유본은 '11-18 내장 브라우저'의 날짜를 지우므로, D168은 바꾸기 전 내부판에서도 본다."""
+        rows = [internal("7", 판매자근거="11-18 내장 브라우저 상품 화면 판매자 칸: LG"), internal("8", 판매자근거="11-24 내장 브라우저 상품 화면 판매자 칸: LG")]
+        problems = s6.past_problems(rows, "2026-11", s6.date(2026, 11, 23))
+        self.assertEqual(len(problems), 1)
+        self.assertIn("내부판 행 7", problems[0])
+        self.assertEqual(s6.to_share(rows[:1], SPEC)[0]["판매자근거"], "상품 화면 판매자 칸: LG")
 
     def test_observed_since_comes_from_pages(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -135,7 +166,7 @@ class October(unittest.TestCase):
         """10월 내부판 v2 → 공유용(1차). 브랜드·제품코드는 그때 없었고, 확인 필요는 그때 규칙대로 검토 필요로 맞춰 비교한다."""
         _, rows = common.read_csv(october_file("PDP모수_25개국_35개리테일러_전체판정_55997행_20261029_v2.csv"))
         columns, expected = common.read_csv(october_file("PDP모수_공유용_25개국_35개리테일러_전체판정_55997행_20261029.csv"))
-        then = dataclasses.replace(SPEC, share_extra={}, share_status_map={"남김": "포함", "제외": "제외", "확인 필요": "검토 필요"})
+        then = dataclasses.replace(SPEC, share_extra={}, share_wording_patterns=(), share_status_map={"남김": "포함", "제외": "제외", "확인 필요": "검토 필요"})
         converted = s6.to_share([{**row, "브랜드": "", "제품코드": ""} for row in rows], then)
         self.assertEqual(len(converted), 55997)
         self.assertEqual(sum(converted_row[column] != expected_row[column] for converted_row, expected_row in zip(converted, expected) for column in columns), 0)
@@ -148,7 +179,7 @@ class October(unittest.TestCase):
             item = {**{rename.get(key, key): value for key, value in row.items()}, "OSM_RK": "", "OSM_SOURCE_TYPE": ""}
             item["판정"] = {"포함": "남김", "제외": "제외"}[item["판정"]]
             back.append(item)
-        old = dataclasses.replace(SPEC, share_extra={})  # 10월 v5는 판매구분(1P/3P) 열이 없던 26열
+        old = dataclasses.replace(SPEC, share_extra={}, share_wording_patterns=())  # 10월 v5는 판매구분(1P/3P) 열이 없던 26열, 작업 메모 지우기(11-24) 전
         self.assertEqual(s6.to_share(back, old), v5)
         self.assertEqual(s6.check_rows(columns, v5, old), [])
 
@@ -313,6 +344,32 @@ class Xlsx(unittest.TestCase):
         with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
             self.assertEqual(s6.main(["--month", "2026-11", "--summary", "첫", "--date", "20261130", *extra]), 0)
         return run.sub("final")
+
+    def test_version_two_keeps_first_version_and_appends(self):
+        """D181: --version 2는 v1 파일, verify.json의 v1, READ.md의 v1 절을 두고 v2를 덧붙인다."""
+        final = self.run_s6()
+        first = final / s6.share_name(SPEC, 1, "첫", 2, "20261130", "xlsx")
+        before = first.read_bytes()
+        run = common.RunPaths("2026-11", self.folder)
+        with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
+            self.assertEqual(s6.main(["--month", "2026-11", "--summary", "둘", "--date", "20261201", "--version", "2"]), 0)
+        self.assertEqual(first.read_bytes(), before)
+        self.assertTrue((final / s6.share_name(SPEC, 2, "둘", 2, "20261201", "xlsx")).exists())
+        self.assertEqual(sorted(json.loads((final / s6.VERIFY_NAME).read_text(encoding="utf-8"))), ["v1", "v2"])
+        read = (final / s6.READ_NAME).read_text(encoding="utf-8")
+        self.assertTrue(read.startswith("## v1 (2026-11)") and "## v2 (2026-11)" in read and "S2부터 다시 만든 판(둘)" in read)
+        with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
+            self.assertEqual(s6.main(["--month", "2026-11", "--summary", "둘", "--date", "20261201", "--version", "2", "--force"]), 0)
+        read = (final / s6.READ_NAME).read_text(encoding="utf-8")
+        self.assertEqual((read.count("## v1 ("), read.count("## v2 (")), (1, 1))  # 같은 판을 다시 만들어도 절은 하나
+
+    def test_version_two_needs_first_version(self):
+        run = common.RunPaths("2026-11", self.folder).create()
+        (run.sub("config") / "output.json").write_text((RUN.sub("config") / "output.json").read_text(encoding="utf-8"), encoding="utf-8")
+        common.write_csv(run.sub("final") / "전체판정_내부_1행_20261130.csv", list(SPEC.internal_columns), [internal("1", 판매자구분="직판")])
+        with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
+            with self.assertRaises(common.ConfigError):
+                s6.main(["--month", "2026-11", "--summary", "둘", "--version", "2"])
 
     def test_main_default_is_xlsx(self):
         final = self.run_s6()

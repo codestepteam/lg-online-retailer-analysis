@@ -332,8 +332,38 @@ def input_rows(run, rules):
     return rows
 
 
+NUMBER_KEY = ("흐름", "출처파일", "국가", "리테일러", "엑셀행번호", "URL", "OSM_RK")
+
+
+def keep_numbers(judged, previous):
+    """앞 판 내부판과 같은 행은 앞 판 행번호를 그대로 쓰고, 새 행은 앞 판 마지막 번호 뒤에 붙인다(D181, 11월 v2).
+
+    같은 행은 NUMBER_KEY가 같은 행이다. 한 검색어에 같은 주소가 두 번 나온 경우(11-23 건조기 2개)도 있어 같은 키 안에서는 나온 순서대로 짝짓는다.
+    결과는 행번호 순으로 정렬한다. 그래서 새 행은 맨 뒤에 놓이고, S5 중복 판정에서 앞 판 행이 대표로 남는다.
+    돌려주는 값: (정렬된 행, {"kept": 이어받은 수, "new": 새 번호 수, "gone": 앞 판에만 있던 번호 목록})
+    """
+    waiting = {}
+    for row in previous:
+        waiting.setdefault(tuple(row[name] for name in NUMBER_KEY), []).append(row["행번호"])
+    last = max((int(row["행번호"]) for row in previous), default=0)
+    kept = new = 0
+    for row in judged:
+        numbers = waiting.get(tuple(row[name] for name in NUMBER_KEY))
+        if numbers:
+            row["행번호"] = numbers.pop(0)
+            kept += 1
+        else:
+            last += 1
+            row["행번호"] = str(last)
+            new += 1
+    gone = sorted((number for numbers in waiting.values() for number in numbers), key=int)
+    return sorted(judged, key=lambda row: int(row["행번호"])), {"kept": kept, "new": new, "gone": gone}
+
+
 def main(argv):
-    args = new_parser("S2 1차 거르기: 브랜드·제품군·리리부(중복은 S5에서)").parse_args(argv)
+    parser = new_parser("S2 1차 거르기: 브랜드·제품군·리리부(중복은 S5에서)")
+    parser.add_argument("--keep-numbers-from", help="앞 판 내부판 CSV. 같은 행은 그 행번호를 그대로 쓰고 새 행은 맨 뒤 번호를 준다(D181)")
+    args = parser.parse_args(argv)
     run = RunPaths(args.month).create()
     logger = get_logger(run, "s2")
     folder = run.sub("judgments")
@@ -346,6 +376,9 @@ def main(argv):
         raise ConfigError("output.json의 제외단계 값이 S2와 다릅니다")
     rules = load_rules(run)
     judged = judge_all(input_rows(run, rules), rules, spec.internal_columns)
+    if args.keep_numbers_from:
+        judged, kept = keep_numbers(judged, read_csv(args.keep_numbers_from)[1])
+        logger.info("앞 판 행번호 이어받음 %d행, 새 번호 %d행, 앞 판에만 있던 번호 %d개 %s", kept["kept"], kept["new"], len(kept["gone"]), kept["gone"][:20])
     write_csv(outputs[0], list(spec.internal_columns), judged, overwrite=args.force)
     write_csv(outputs[1], SUMMARY_COLUMNS, summarize(judged), overwrite=args.force)
     logger.info("S2 끝: %d행, 판정 %s", len(judged), dict(Counter(row["판정"] for row in judged)))

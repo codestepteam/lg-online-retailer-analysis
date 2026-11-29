@@ -335,6 +335,19 @@ class Resume(unittest.TestCase):
             s3.run_checks([entry], RULES, FETCH, again, FAKE_KEY, folder, logging.getLogger("t"), post, lambda _: None)
             self.assertEqual(post.calls, [])
 
+    def test_failed_url_in_manual_table_is_not_called_again(self):
+        """D181: v1 때 막혀 수동표로 채운 주소(Magalu 4개)는 실패 기록이 남아 있어도 다시 열지 않는다. 값은 수동표가 덮어쓴다."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            log = common.ResumeLog(folder / "log.jsonl", "url")
+            manual = {**item(), "url": "https://x/manual"}
+            new = {**item(), "url": "https://x/new", "browser_first": False}
+            log.append({"url": manual["url"], "ok": False, "status": s3.FAILED})
+            self.assertEqual(s3.to_open([manual, new], log, frozenset({manual["url"]})), [new])
+            post = fake_post(http_body(GOOD))
+            s3.run_checks([manual, new], RULES, FETCH, log, FAKE_KEY, folder, logging.getLogger("t"), post, lambda _: None, skip=frozenset({manual["url"]}))
+            self.assertEqual([call["url"] for call in post.calls], [new["url"]])
+
 class Pages(unittest.TestCase):
     def page(self, url="a", status=s3.NORMAL, method=s3.METHOD_HTML):
         return {"url": url, "country": "C", "retailer": "R", "status": status, "method": method, "problem": "", "note": "", "final_url": "", "title": "", "html_file": "", "ok": True}
@@ -401,6 +414,7 @@ class DryRun(unittest.TestCase):
             self.assertIn("대상 꼬리 주소 1개(D158)", text)
             self.assertIn("| Peru | FALABELLA | 1 | 브라우저만 | PE |", text)
             self.assertIn("| Germany | OTTO | 1 | HTML → 막히면 브라우저 | DE |", text)
+            self.assertIn("이번에 새로 여는 주소 3개(AMAZON 1, FALABELLA 1, OTTO 1)", text)
 
 
 class SavedHtml(unittest.TestCase):

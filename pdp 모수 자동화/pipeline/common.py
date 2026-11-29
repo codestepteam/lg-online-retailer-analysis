@@ -78,6 +78,7 @@ class OutputSpec:
     share_filename: str
     share_extra: dict = dataclasses.field(default_factory=dict)
     share_columns_xlsx: tuple = ()
+    share_wording_patterns: tuple = ()  # ({"columns": [...], "pattern": 정규식, "replace": 바꿀 글}, ...) 공유용에서만 우리 작업 메모를 지운다(11-24)
 
     @property
     def all_share_columns(self):
@@ -99,6 +100,7 @@ def load_output_spec(run):
             tuple(raw["share_dropped"]), raw["share_status_map"], raw["share_wording"],
             tuple(raw["exclusion_stages"]), tuple(raw["seller_types"]), raw["share_filename"],
             raw.get("share_extra_columns", {}), tuple(raw.get("share_columns_xlsx", ())),
+            tuple(item for item in raw.get("share_wording_patterns", []) if "pattern" in item),
         )
     except KeyError as error:
         raise ConfigError(f"output.json에 항목이 없습니다: {error}") from error
