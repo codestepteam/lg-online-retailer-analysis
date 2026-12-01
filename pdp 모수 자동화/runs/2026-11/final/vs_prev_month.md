@@ -8,9 +8,9 @@
 | Brazil | MAGAZINELUIZA | 284 | 295 | 159 | 136 | 125 |
 | Canada | COSTCO | 392 | 417 | 135 | 282 | 257 |
 | Chile | FALABELLA | 283 | 281 | 241 | 40 | 42 |
-| Czech Republic | ALZA | 602 | 596 | 461 | 135 | 141 |
-| Czech Republic | DATART | 600 | 591 | 573 | 18 | 27 |
-| Egypt | Cairo Sales | 533 | 533 | 527 | 6 | 6 |
+| Czech Republic | ALZA | 602 | 602 | 465 | 137 | 137 |
+| Czech Republic | DATART | 600 | 593 | 573 | 20 | 27 |
+| Egypt | Cairo Sales | 533 | 561 | 532 | 29 | 1 |
 | France | BOULANGER | 211 | 216 | 198 | 18 | 13 |
 | France | DARTY | 120 | 144 | 106 | 38 | 14 |
 | Germany | AMAZON | 291 | 235 | 32 | 203 | 259 |
@@ -24,10 +24,10 @@
 | Morocco | Electroplanet | 67 | 51 | 45 | 6 | 22 |
 | Netherlands | COOLBLUE | 241 | 254 | 221 | 33 | 20 |
 | Netherlands | MEDIAMARKT | 274 | 275 | 260 | 15 | 14 |
-| Peru | FALABELLA | 165 | 151 | 106 | 45 | 59 |
-| Poland | MEDIAEXPERT | 675 | 694 | 616 | 78 | 59 |
+| Peru | FALABELLA | 165 | 154 | 112 | 42 | 53 |
+| Poland | MEDIAEXPERT | 675 | 704 | 618 | 86 | 57 |
 | Poland | RTV_EURO_AGD | 478 | 493 | 467 | 26 | 11 |
-| Portugal | Worten | 249 | 202 | 142 | 60 | 107 |
+| Portugal | Worten | 249 | 260 | 194 | 66 | 55 |
 | Saudi Arabia | EXTRA | 143 | 136 | 123 | 13 | 20 |
 | Singapore | LAZADA | 123 | 93 | 23 | 70 | 100 |
 | Spain | ELCORTEINGLES_ELECTRONICA | 402 | 453 | 294 | 159 | 108 |
@@ -39,4 +39,4 @@
 | United Kingdom | AO | 399 | 431 | 372 | 59 | 27 |
 | United Kingdom | CURRYS | 355 | 362 | 336 | 26 | 19 |
 | Vietnam | DIENMAYXANH | 270 | 204 | 141 | 63 | 129 |
-| 합계 | | 10839 | 10902 | 7772 | 3130 | 3067 |
+| 합계 | | 10839 | 11009 | 7841 | 3168 | 2998 |

@@ -16,3 +16,21 @@ runs/*/judgments/sellers.csv
 runs/*/judgments/product_code_evidence.csv
 runs/*/logs/s3_pages_fetch.jsonl
 runs/*/logs/search_pages.jsonl
+
+# 같은 회차에 추가로 받은 저장 HTML과 쪽 기록도 로컬에 보관한다(2026-12-01 추가).
+runs/*/worten_haeun/html/
+runs/*/logs/search_pages_v3_2000.jsonl
+
+# 벨기에 추가 회차(runs_belgium)도 위와 같은 종류는 로컬에 보관한다(2026-12-01 추가).
+runs_belgium/*/html/
+runs_belgium/*/candidates/osm_candidates.csv
+runs_belgium/*/candidates/search_cards.csv
+runs_belgium/*/judgments/step1.csv
+runs_belgium/*/judgments/pages.jsonl
+runs_belgium/*/judgments/sellers.csv
+runs_belgium/*/judgments/product_code_evidence.csv
+runs_belgium/*/logs/*.log
+runs_belgium/*/logs/s3_pages_fetch.jsonl
+runs_belgium/*/logs/search_pages.jsonl
+runs_belgium/*/logs/search_pages_browser_refetch.jsonl
+runs_belgium/*/logs/search_zyte_calls.jsonl

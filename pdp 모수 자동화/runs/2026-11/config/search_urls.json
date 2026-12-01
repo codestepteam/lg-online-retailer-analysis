@@ -1,7 +1,7 @@
 {
   "_설명": "S1b 검색 수집용 후보 설정(사람 유지). 10월 페이지넘김_조사.csv·검색어별_건수대조.csv에서 뽑았다. search_method는 WP1-1 실험 뒤 채운다. october_arrivals는 엑셀행번호별 10월 최종 도착 주소이며, 많은 검색어가 카테고리 화면으로 넘어가므로 페이지 번호는 시작 주소가 아니라 도착 주소에 붙인다(applies_to).",
   "_zyte_tier": "null은 모른다는 뜻. 사이트별 묶음은 첫 호출 뒤 대시보드에서 확인",
-  "card_limit": 1000,
+  "card_limit": 2000,
   "retailers": {
     "Netherlands|MEDIAMARKT": {
       "country": "Netherlands",
@@ -731,7 +731,7 @@
   "collection": {
     "_설명": "S1b 본 수집 설정(사람 유지). retries는 04 문서 3-4의 '3회 재시도'. methods는 search_method 값별 Zyte 요청 방식. search_method는 WP1-1 실험과 저장 HTML 대조로 정했고, 시험 수집(--sample) 결과로 manual로 바뀔 수 있다.",
     "retries": 3,
-    "max_pages_per_term": 120,
+    "max_pages_per_term": 200,
     "workers": 8,
     "workers_per_retailer": 2,
     "sample_pages": 2,
