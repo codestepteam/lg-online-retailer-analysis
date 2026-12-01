@@ -20,6 +20,8 @@ KEEP, EXCLUDE, CHECK = "남김", "제외", "확인 필요"
 #   대상 단어가 모두 1~6번째 단어에 있었다(가장 뒤: Sharaf DG 'Samsung Series 8 Front Load Washing Machine'의 Washing, 6번째).
 #   12 이상으로 늘리면 위 전자레인지가 다시 묶음으로 남는다.
 BUNDLE_HEAD_WORDS = 8
+# 묶음 상품의 구성품을 잇는 기호와, 제외키워드 시트의 부품 종류 이름(part_in_bundle).
+BUNDLE_JOINER, PART_KIND = "+", "부품"
 OSM_FLOW, SEARCH_FLOW = "OSM", "검색"
 SUMMARY_COLUMNS = ["흐름", "국가", "리테일러", "전체", BRAND_STAGE, CATEGORY_STAGE, KEYWORD_STAGE, DUPLICATE_STAGE, KEEP, CHECK]
 JUDGED_ELSEWHERE = ("브랜드", "제품코드", "페이지상태", "실제URL", "판매자", "판매자구분", "판매자근거")
@@ -161,6 +163,23 @@ class Rules:
         lowered = name.lower()
         return next(((kind, word) for kind, word, regex in self.keywords.get(country, []) if regex.search(lowered)), None)
 
+    def part_in_bundle(self, country, name):
+        """'본 제품 + 부품' 꼴 묶음이면 True. 부품 단어가 걸려도 빼지 않는다(D052: 대상 제품이 하나라도 들어 있으면 유지, 2026-12-01 사용자 결정).
+
+        상품명을 첫 '+'에서 나눠, 앞쪽에 대상 제품군 단어가 있고 제외 키워드가 하나도 없으며, 걸린 제외 키워드가 모두 부품 단어일 때만이다.
+        예: 벨기에 MediaMarkt 'SAMSUNG Lave-linge WW11DB7B34GBU3 + sèche-linge … + kit de superposition (bundle)'(세탁기 + 건조기 + 쌓는 키트).
+        'SAMSUNG Kit de superposition Bespoke'(키트만), 'NEDIS Kit de Superposition pour Lave-linge'(앞쪽에 부품 단어)는 그대로 부품이다.
+        리퍼비시, 리셀 단어는 상품 전체의 상태라 이 예외를 쓰지 않는다.
+        """
+        lowered = name.lower()
+        front, plus, _ = lowered.partition(BUNDLE_JOINER)
+        if not plus:
+            return False
+        hits = [(kind, regex) for kind, _, regex in self.keywords.get(country, []) if regex.search(lowered)]
+        if not hits or any(kind != PART_KIND or regex.search(front) for kind, regex in hits):
+            return False
+        return any(re.search(pattern, front) for pattern in self.categories["positive"].values())
+
     def name_code(self, row):
         """상품명 맨 앞 종류 약어로 조사 제품군 밖 상품이면 (제외단계, 제외사유). 아니면 None."""
         lowered = " ".join((row["상품명"] or "").lower().split())
@@ -274,7 +293,9 @@ def judge(row, rules):
     elif re.search(categories["freezer_head"], rules.head(name)) and not re.search(categories["freezer_combo_osm"], name.lower()):
         notes.append(categories["freezer_note"])
     hit = rules.keyword_hit(country, name)
-    if hit:
+    if hit and rules.part_in_bundle(country, name):
+        notes.append(f'묶음 상품(부품 단어 "{hit[1]}"는 + 뒤에 덧붙은 구성품, 앞에 대상 제품이 있어 유지, D052)')
+    elif hit:
         return EXCLUDE, KEYWORD_STAGE, f'{hit[0]} 단어 "{hit[1]}"(제외키워드 시트)', ""
     excluded = rules.url_exclusion(row)
     if excluded:

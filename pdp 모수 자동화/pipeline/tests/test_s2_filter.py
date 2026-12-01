@@ -48,6 +48,19 @@ class Judge(unittest.TestCase):
         name = "Lodówka Noname używana"
         self.assertEqual(s2.judge(search(상품명=name, URL="https://www.mediaexpert.pl/a"), self.rules)[1], s2.BRAND_STAGE)
 
+    def test_part_word_in_bundle_is_kept(self):
+        """2026-12-01 벨기에 MediaMarkt: '세탁기 + 건조기 + kit de superposition' 묶음이 부품 단어에 걸려 빠졌다. 본 제품 + 부품 꼴은 남긴다(D052)."""
+        def judged(name):
+            return s2.judge(search(국가="France", 리테일러="DARTY", 제품군="W/M", 상품명=name, URL="https://www.darty.com/a"), self.rules)
+        bundle = judged("SAMSUNG Lave-linge WW11DB7B34GBU3 + sèche-linge pompe à chaleur Samsung DV90DB7845GBU3 + kit de superposition (bundle)")
+        self.assertEqual(bundle[:2], (s2.KEEP, ""))
+        self.assertIn('부품 단어 "kit de superposition"', bundle[3])
+        self.assertEqual(judged("SAMSUNG Kit de superposition Bespoke SKK-SSW Blanc")[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))  # 키트만
+        self.assertEqual(judged("SAMSUNG Kit de superposition + lave-linge WW11")[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))  # 앞쪽이 부품
+        self.assertEqual(judged("SAMSUNG Lave-linge WW11 avec kit de superposition")[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))  # + 없음
+        self.assertEqual(judged("SAMSUNG Lave-linge WW11 reconditionné + kit de superposition")[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))  # 리퍼 단어는 예외 없음
+        self.assertEqual(judged("SAMSUNG Lave-linge WW11 + sèche-linge reconditionné")[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))
+
     def test_osm_brand_outside_list(self):
         self.assertEqual(s2.judge(osm(OSM브랜드="NONAME"), self.rules)[1], s2.BRAND_STAGE)
 
