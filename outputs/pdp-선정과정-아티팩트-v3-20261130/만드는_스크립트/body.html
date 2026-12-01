@@ -1,0 +1,413 @@
+<div class="page">
+  <div class="eyebrow" id="eyebrow"></div>
+  <h1>리테일러별 PDP 모수 선정 과정</h1>
+  <p class="lede">리테일러를 고르면 그곳의 상품 주소가 어떤 순서로 모이고 걸러졌는지 흐름도로 보여 준다. 마름모 표시 칸은 예/아니오로 갈리는 질문이고, 화살표 위 숫자는 11월 회차에서 그 길로 간 실제 행 수다. 오른쪽 칸의 '실제 예시 보기'를 누르면 해당 상품과 공유본 행번호가 나온다.</p>
+  <div class="legend">
+    <span><i class="sw"></i>하는 일</span><span><i class="sw dec"></i>예/아니오 질문</span><span><i class="sw out"></i>제외</span><span><i class="sw chk"></i>메모만 남기고 계속</span><span><i class="sw keep"></i>포함</span><span><i class="sw hum"></i>화면에서 직접 확인</span>
+  </div>
+  <div class="stage-map" id="stagemap" aria-label="단계 순서"></div>
+  <div class="total" id="total"></div>
+
+  <div class="picker">
+    <div class="group-label">검색 방식 12곳: 사이트 검색창에 검색어를 넣어 결과 목록에서 상품을 모은다</div>
+    <div class="chips" id="chips-search"></div>
+    <div class="group-label">OSM 방식 23곳: LG OSM 자료(판매 순위, 배너 노출)에서 상품 주소를 꺼낸다</div>
+    <div class="chips" id="chips-osm"></div>
+  </div>
+
+  <div id="view" aria-live="polite"></div>
+
+  <p class="foot" id="foot"></p>
+</div>
+
+<script>
+const EY = __EY__;   /* true: EY 공유용(코드, 파일, 수집 도구, 내부 결정 번호를 싣지 않음), false: 내부용 */
+const DATA = __DATA__;
+
+const KO = {"Netherlands":"네덜란드","Taiwan":"대만","Germany":"독일","Mexico":"멕시코","Morocco":"모로코","Brazil":"브라질","Saudi Arabia":"사우디","Sweden":"스웨덴","Spain":"스페인","Singapore":"싱가포르","UAE":"아랍에미리트","United Kingdom":"영국","Egypt":"이집트","Italy":"이탈리아","Chile":"칠레","Canada":"캐나다","Czech Republic":"체코","Thailand":"태국","Portugal":"포르투갈","Poland":"폴란드","France":"프랑스","Peru":"페루","Hungary":"헝가리","Australia":"호주","Vietnam":"베트남"};
+
+const BRANDS = __BRANDS__;
+const KEYWORDS = __KEYWORDS__;
+
+/* 내부용에만 붙는 글: I("…")는 내부용에서만 보이고, D("D067")은 내부 결정 번호를 괄호로 붙인다 */
+const I = s => EY ? "" : s;
+const D = s => EY ? "" : `(${s})`;
+
+/* 검색 방식 리테일러의 수집 설정 */
+const SEARCH = {
+ "Netherlands|MEDIAMARKT":{how:"HTML 방식",geo:"NL",start:"mediamarkt.nl/nl/search.html?query=검색어&marketplace=MediaMarkt",page:"도착 주소에 page=N",per:12,arrival:true,count_stop:true,filter:"MediaMarkt 직접 판매 필터(marketplace=MediaMarkt)를 검색 주소에 넣는다."},
+ "Czech Republic|DATART":{how:"HTML 방식",geo:"CZ",start:"datart.cz/vyhledavani?q=검색어",page:"도착 주소에 page=N",arrival:true},
+ "Czech Republic|ALZA":{how:"브라우저 방식",geo:"CZ",start:"alza.cz/search.htm?exps=검색어",page:"도착 주소 끝에 -pN.htm",per:24},
+ "Poland|MEDIAEXPERT":{how:"HTML 방식",geo:"PL",start:"mediaexpert.pl/search?query[menu_item]=&query[querystring]=검색어",page:"도착 주소에 page=N"},
+ "Poland|RTV_EURO_AGD":{how:"브라우저 방식",geo:"PL",start:"euro.com.pl/search2.bhtml?keyword=검색어",page:"search2,strona-N.bhtml?keyword=검색어 (strona: 페이지)"},
+ "UAE|Sharaf DG":{how:"브라우저 방식",geo:"AE",start:"uae.sharafdg.com/?q=검색어 + 직판 필터",page:"도착 주소에 page_number=N",filter:"Sold By Sharaf DG (Sharaf DG가 직접 판매) 필터를 모든 검색어와 모든 페이지 주소에 넣는다. 응답 주소에서 이 필터가 사라진 페이지는 쓰지 않고 다시 받는다."},
+ "Hungary|Mediamarkt":{how:"HTML 방식(카드가 빠져 온 일부 쪽만 브라우저 방식으로 다시 받음)",geo:"HU",start:"mediamarkt.hu/hu/search.html?query=검색어&marketplace=MediaMarkt",page:"도착 주소에 page=N",per:12,count_stop:true,filter:"MediaMarkt 직접 판매 필터(marketplace=MediaMarkt)를 모든 검색어와 모든 페이지 주소에 넣는다."},
+ "Portugal|Worten":{how:"브라우저 방식",geo:"PT",start:"worten.pt/search?query=검색어",page:"도착 주소에 page=N"},
+ "Australia|Appliance Online":{how:"브라우저 방식",geo:"AU",start:"appliancesonline.com.au/search/검색어/?currentpage=1&sortkey=highestrated",page:"도착 주소에 currentpage=N",arrival:true},
+ "Peru|FALABELLA":{how:"브라우저 방식",geo:"PE",start:"falabella.com.pe/falabella-pe/search?Ntt=검색어",page:"도착 주소에 page=N",arrival:true},
+ "Egypt|Cairo Sales":{how:"HTML 방식(여러 단어 검색어 5개는 검색 조건을 주소가 아니라 POST 본문으로 보냄)",geo:"EG",start:"cairosales.com/ar/find?search_query=검색어",page:"도착 주소에 p=N",per:12},
+ "Morocco|Electroplanet":{how:"브라우저 방식 + 카드가 뜰 때까지 기다림",geo:"MA",start:"electroplanet.ma/#ada2/fullscreen/m=and&p=50&q=검색어",page:"",scroll:true}
+};
+const GEO = {NL:"네덜란드",CZ:"체코",PL:"폴란드",AE:"아랍에미리트",HU:"헝가리",PT:"포르투갈",AU:"호주",PE:"페루",EG:"이집트",MA:"모로코"};
+
+/* 자동 수집만으로 끝나지 않은 검색어의 처리 내용(엑셀 행 번호로 찾는다) */
+const TERM_NOTES = {
+ "137":"자동 수집 화면에는 추천 상품으로 보이는 카드만 있었다. 브라우저에서 사이트를 직접 열어 두 번 확인했고, 두 번 모두 Brak rezultatów (결과 없음)여서 카드 0장으로 처리했다.",
+ "140":"자동 수집으로는 화면이 일부만 그려져 8장만 받았다. 브라우저에서 사이트를 직접 열어 12쪽을 읽고, 그중 대상 브랜드 카드 142장을 더했다.",
+ "144":"자동 수집으로는 쪽마다 카드가 일부만 와서 그 결과는 쓰지 않았다. 브라우저에서 사이트를 직접 열어 앞 2,000칸(1~67쪽)을 읽고, 그중 대상 브랜드 카드 179장을 후보로 넣었다(직접 확인 때 사이트 표시 2,341~2,343개).",
+ "231":"사이트가 검색 결과를 30쪽(360개)까지만 보여 주고 31번째 쪽은 빈 화면이다. 화면 표시 수(828)와 달라도 더 볼 수 없어 360장으로 마무리했다.",
+ "240":"사이트가 검색 결과를 30쪽(360개)까지만 보여 주고 31번째 쪽은 빈 화면이다. 화면 표시 수(451)와 달라도 더 볼 수 없어 360장으로 마무리했다.",
+ "392":"자동 수집에서는 사이트가 넓은 범위 검색으로 넘겨 세탁기와 무관한 상품이 대부분인 404장이 왔다. 브라우저 검색창에 직접 입력하면 3 résultats (결과 3개)여서 그 3장으로 바꿨다."
+};
+const HIDE_PAGES = ["137","140","144","392"];
+const RESULT_TEXT = {"상위 2,000개 저장: 정해진 상한(card_limit) 적용":"위에서부터 2,000장 저장(상한 적용)"};
+
+/* 판매자 판정 순서. [질문, 종류, 결과 구분, 덧붙임말]. 종류 y: 예이면 확정, n: 아니오이면 확정, fork: 갈래, note: 설명, end: 나머지 전부 */
+const K = {d:"직판",e:"외부판매자",b:"브랜드공식점",r:"리퍼·중고",u:"확인불가"};
+const SELLER = __SELLER__;
+
+const FN = {"France|BOULANGER":"boulanger","France|DARTY":"darty","Spain|ELCORTEINGLES_ELECTRONICA":"el_corte_ingles","Spain|MEDIAMARKT":"mediamarkt_screen","Netherlands|MEDIAMARKT":"mediamarkt_screen","Portugal|Worten":"worten","Netherlands|COOLBLUE":"coolblue","Germany|MEDIAMARKT":"mediamarkt_de","Hungary|Mediamarkt":"mediamarkt_screen","Italy|MEDIAWORLD":"mediamarkt_saturn","Germany|AMAZON":"amazon","Italy|AMAZON":"amazon","Germany|OTTO":"otto","Italy|UNIEURO":"unieuro","Czech Republic|ALZA":"alza","Czech Republic|DATART":"datart","Poland|MEDIAEXPERT":"media_expert","Poland|RTV_EURO_AGD":"rtv_euro_agd","Sweden|ELGIGANTEN":"elgiganten","United Kingdom|CURRYS":"currys","United Kingdom|AO":"ao","Australia|Appliance Online":"appliance_online","Canada|COSTCO":"costco","Egypt|Cairo Sales":"cairo_sales","Morocco|Electroplanet":"electroplanet","Saudi Arabia|EXTRA":"extra","UAE|Sharaf DG":"sharaf","Mexico|LIVERPOOL":"liverpool","Singapore|LAZADA":"lazada","Thailand|LAZADA":"lazada","Taiwan|MOMOSHOP":"momo","Vietnam|DIENMAYXANH":"dienmayxanh","Chile|FALABELLA":"falabella","Peru|FALABELLA":"falabella","Brazil|MAGAZINELUIZA":"magalu"};
+
+const MM = {
+ Spain:{title:"reacondicionado (재생품)",phrase:"Vendido y enviado por (판매 및 배송: …)",fallback:"주소에 상품 번호가 없으면 확인불가"},
+ Netherlands:{title:"tweedekans, tweede kans (두 번째 기회), refurbished, outlet",phrase:"Verkoop en verzending door / Verzonden en verkocht door (판매 및 배송: …)",fallback:"주소에 상품 번호가 없으면 확인불가"},
+ Hungary:{title:"felújított (재정비), használt (중고), refurbished, used, pre-owned, open-box, outlet",phrase:"Értékesítő és szállító (판매자 및 배송자)",fallback:"헝가리는 이탈리아 MediaWorld와 같은 순서로 본다. true이면서 MediaMarktSaturn geprüft (검수품)이면 리퍼·중고, 브랜드 공식점 이름이면 브랜드공식점"}
+};
+const SELLER_NOTES = {
+ __AMAZON_NOTE__:"전체 구매 옵션 창을 직접 열어 그 창의 판매자로 판정(아래 '직접 확인' 칸)",
+ __LAZADA_NOTE__:"이번 회차에 상품 화면을 직접 열어 판매자 칸을 읽음(아래 '직접 확인' 칸)"
+};
+
+/* 판매자 판정 뒤 제목 리퍼 검사 */
+const TITLE_REFURB = {"Spain|MEDIAMARKT":"reacondicionado (재생품)","Spain|ELCORTEINGLES_ELECTRONICA":"reacondicionado (재생품)","France|BOULANGER":"reconditionn… (리퍼)"};
+
+/* 화면에서 직접 확인해 판매자를 정한 곳의 설명 */
+const MANUAL_SELLER = {
+ LAZADA:"저장한 화면에는 판매자 이름이 없어, 이번 회차에 브라우저로 상품 화면을 열어 판매자 칸의 이름을 읽었다. 판매자 이름 옆에 LazMall 상점 배지가 있고 이름이 브랜드 이름으로 시작하면 브랜드공식점, 그 밖은 외부판매자, 상품 화면이 열리지 않으면 확인불가로 두었다. 지난 회차에 본 값은 쓰지 않았다.",
+ AMAZON:"구매 상자에 판매자 표시가 없는 상품은 구매 상자 버튼(See All Buying Options, 모든 구매 옵션 보기)을 눌러 뜨는 창을 직접 열어 판정했다(EY 답변 반영). 그 창의 대표 판매자를 보고, 대표 판매가 없으면 새 상품 판매자들을 본다. 새 상품 판매자가 모두 외부이면 외부판매자, 판매 옵션이 모두 중고이면 리퍼·중고다. 직접 확인했을 때 현재 구매 불가인 상품은 확인불가로 두었고 최종 판정에서 ④영구품절로 빠진다.",
+ ELGIGANTEN:"사이트가 옛 주소를 새 주소로 넘기는 4개는 브라우저로 새 주소의 화면을 열어 위와 같은 기준(마켓플레이스, 아웃렛 표시)으로 판정했다."
+};
+const MANUAL_PAGE = {
+ MAGAZINELUIZA:"자동 수집으로는 차단 화면이나 빈 화면만 와서, 브라우저에서 상품 주소를 직접 열어 상품명, 판매자 문구, 판매 불가 표시를 저장했다.",
+ ELGIGANTEN:"사이트가 옛 주소를 새 주소로 넘기는 4개는 자동 수집이 옛 주소에 머물러, 브라우저로 다시 열어 새 주소의 화면을 확인했다.",
+ OTTO:"자동 수집에서 차단 화면이 온 1개를 브라우저로 직접 열어 확인했다."
+};
+
+/* 최종 판정: 판매자 확인불가일 때 바로 빼는 규칙 [근거, 제외단계, 제외사유] */
+const UNKNOWN_RULES = {
+ AMAZON:[["현재 구매 불가","④영구품절","현재 구매 불가"]],
+ BOULANGER:[["판매자 문구 칸 없음","④페이지없음","상품 페이지 아님"]],
+ CURRYS:[["상품이 아닌 목록","④페이지없음","상품 페이지 아님"]],
+ UNIEURO:[["상품 페이지 내용 없음","④페이지없음","상품 페이지 내용 없음"]],
+ MEDIAWORLD:[["주소에 상품 번호 없음","④페이지없음","상품 페이지 아님(첫 화면 주소)"]],
+ "Spain|MEDIAMARKT":[["상품 페이지 주소가 아님","④페이지없음","상품 페이지 아님"],["onlineStatus=없음","④페이지없음","상품 페이지 아님"],["onlineStatus=NO_VALID_MP_OFFER (유효한 판매 제안 없음)","④영구품절","품절"]],
+ DARTY:[["판매자 칸과 메타 seller 모두 없음","④영구품절","품절"]],
+ DATART:[["주소에 /bazar/","③리리부","리퍼·중고(주소 /bazar/)"]],
+ LAZADA:[["브라우저에서 상품을 열지 못함","④페이지없음","상품 페이지를 열지 못함"]]
+};
+const EXCEPTIONS = {
+ "Chile|FALABELLA":[["E1","TOTTUS, SODIMAC (같은 그룹 매장) 판매"]],
+ "Peru|FALABELLA":[["E1","TOTTUS, SODIMAC (같은 그룹 매장) 판매"],["E2","LG TIENDA OFICIAL, SAMSUNG TIENDA OFICIAL (브랜드 공식점)"]],
+ "Mexico|LIVERPOOL":[["E3","LG Store Mx"]],
+ "Singapore|LAZADA":[["E4","브랜드공식점(LG Subscribe.Th 제외)"]],
+ "Thailand|LAZADA":[["E4","브랜드공식점(LG Subscribe.Th 제외)"]],
+ "Brazil|MAGAZINELUIZA":[["E12","판매자 이름이 브랜드인 곳: Electrolux, Brastemp, Midea Store, Samsung, LG"]]
+};
+const ACCESSORY = {RTV_EURO_AGD:"Akcesoria AGD (가전 액세서리)",ALZA:"Příslušenství (액세서리)",Worten:"Acessórios (액세서리)",EXTRA:"إكسسوارات (액세서리)",ELGIGANTEN:"Tillbehör (부속품)"};
+const DEDUPE = {
+ MOMOSHOP:"주소의 페이지 id(i_code=, /product/, /goodsdetail/ 뒤 번호)가 같으면 같은 페이지로 본다.",
+ COSTCO:"주소의 페이지 id가 같으면 같은 페이지로 본다(주소 안 상품명 글자는 무시).",
+ FALABELLA:"주소의 /product/ 뒤 페이지 id가 같으면 같은 페이지로 본다.",
+ ELCORTEINGLES_ELECTRONICA:"주소 꼬리표 stype, parentCategoryId, color, pdp_ctype, analytics_data를 지우고 비교한다.",
+ ALZA:"주소 꼬리표 o를 지우고 비교한다.",
+ AMAZON:"주소를 /dp/ASIN(10자리 상품 식별 번호)으로 줄여 비교한다.",
+ LAZADA:"주소 끝의 ___{compress…} 꼬리를 떼고 비교한다. 꼬리 없는 주소와 겹치면 꼬리 있는 행을 뺀다."
+};
+const S3_MARK = {
+ EXTRA:"상품 데이터의 재고 코드가 outOfStock (품절)이면 '품절'",
+ DIENMAYXANH:"화면에 NGƯNG KINH DOANH (판매 중단)이 있으면 '판매중단'",
+ MOMOSHOP:"화면에 商品目前無展售 (현재 판매하지 않는 상품)이 있으면 '없음(商品目前無展售)'",
+ MAGAZINELUIZA:"화면에 Produto indisponível (판매 불가)이 있으면 '품절'"
+};
+const BROWSER_FIRST = ["FALABELLA","Appliance Online","Sharaf DG"];
+const URL_RULE = {Sweden:"주소에 outlet (아웃렛)이 있으면 ③리리부",Canada:"주소에 langId=-25 (불어 페이지)가 있으면 ③리리부","Czech Republic|ALZA":"주소에 -bazar- (중고), -sleva- (할인), -levne- (싸게)가 있으면 ③리리부(두레이 #60)"};
+const NAME_CODE = {
+ Electroplanet:"상품명 맨 앞 약어: TC (가스레인지), MAV 또는 LAVE VAISS (식기세척기), FOUR (오븐), CLIM (에어컨), MO (전자레인지)는 ②제품군, MEMBRANE (정수기 필터)는 ③리리부",
+ MOMOSHOP:"styler, 電子衣櫥 (의류관리기)만 있고 洗 (세탁), 冰箱 (냉장고), 乾衣 (건조), 烘 (건조) 단어가 없으면 ②제품군",
+ Worten:"상품명 맨 앞 단어가 Prateleira (선반), Gaveta (서랍)이면 ③리리부. Dobradiça (경첩), Porta (문), Módulo (표시 모듈), Trilho (레일), Braço (식기세척기 팔), Borracha (고무 패킹), Tubo (배수 호스)는 상품명에 +가 없을 때 ③리리부",
+ FALABELLA:"상품명 맨 앞 단어가 Funda (세탁기 덮개)이면 ③리리부",
+ ALZA:"상품명에 ošetřující set (건조기 관리 세트)가 있고 +가 없으면 ③리리부"
+};
+/* 조회 대상 목록에 건조기가 없어 세탁기 브랜드로 건조기를 더해 받은 9곳 */
+const ADD_DRY = ["Canada|COSTCO","Chile|FALABELLA","Mexico|LIVERPOOL","Brazil|MAGAZINELUIZA","Saudi Arabia|EXTRA","Singapore|LAZADA","Thailand|LAZADA","Taiwan|MOMOSHOP","Vietnam|DIENMAYXANH"];
+const STRIP_TAIL = {"France|DARTY":"?ofmp=…","Germany|AMAZON":"?smid=…","Italy|AMAZON":"?smid=…"};
+
+const fmt = n => (n||0).toLocaleString("ko-KR");
+const esc = s => String(s??"").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const KCLS = {"직판":"kd","외부판매자":"ke","브랜드공식점":"kb","리퍼·중고":"kr","확인불가":"ku"};
+const keyOf = r => r.country + "|" + r.retailer;
+const nice = r => r.retailer.replace(/_/g," ");
+
+function exList(list){
+  if(!list || !list.length) return "";
+  return `<ul class="exs">${list.map(e=>`<li class="ex"><div class="n">${e.no?`<span class="rowno">행 ${esc(e.no)}</span> `:""}${esc(e.n||e.s||"")}</div>${e.u?`<a class="u" href="${esc(e.u)}" target="_blank" rel="noopener">${esc(e.u)}</a>`:""}${e.why||e.path?`<div class="m">${esc(e.why||"")}${e.path?` 분류 경로: ${esc(e.path)}`:""}</div>`:""}</li>`).join("")}</ul>`;
+}
+function reasonList(rs, kinds){
+  if(!rs || rs.length<2) return "";
+  return `<ul class="reasons">${rs.map(([t,c])=>`<li><span>${esc(t)}</span><span class="num">${fmt(c)}</span></li>`).join("")}${kinds>rs.length?`<li><span>그 밖의 사유 ${fmt(kinds-rs.length)}가지</span><span></span></li>`:""}</ul>`;
+}
+/* 흐름도 한 줄: node(왼쪽), 갈래(오른쪽) */
+function row(o){
+  const cls = o.cls||"dec";
+  const downIn = o.down!=null ? `${esc(o.downLabel||"아니오")} <b>${typeof o.down==="number"?fmt(o.down):esc(o.down)}</b>` : "";
+  const down = downIn ? `<div class="down">${downIn}</div>` : "";
+  let arrow="", exit="";
+  if(o.exit){
+    const x=o.exit, c=x.c;
+    const body = (x.ex&&x.ex.length)||(x.reasons&&x.reasons.length>1) ? `<details><summary>${x.ex&&x.ex.length?"실제 예시":"사유별"} 보기</summary>${reasonList(x.reasons,x.kinds)}${exList(x.ex)}</details>` : "";
+    arrow = `<div class="cell-arrow"><div class="h"></div><div class="lab">${esc(x.label||"예")}${c!=null?`<b>${fmt(c)}</b>`:""}</div></div>`;
+    exit = `<div class="cell-exit"><div class="exit ${x.cls||"out"} ${c===0?"zero":""}"><div class="et"><span>${x.title}</span>${c!=null?`<span class="c">${fmt(c)}${x.unit||"행"}</span>`:""}</div>${x.d?`<div class="ed">${x.d}</div>`:""}${body}</div></div>`;
+  } else { arrow = `<div class="cell-arrow"></div>`; exit = `<div class="cell-exit"></div>`; }
+  return `<div class="row ${o.last?"last":""}"><div class="cell-node"><div class="node ${cls}"><div class="t">${o.t}</div>${o.d?`<div class="d">${o.d}</div>`:""}${o.extra||""}</div>${down}</div>${arrow}${exit}${o.last?"":`<div class="sep">↓ ${downIn}</div>`}</div>`;
+}
+/* 단계 이름. EY용은 '1단계'처럼 쓰고, 내부용은 파이프라인 단계 이름(S1a 등)과 파일 설명 상자를 붙인다 */
+const STEP_NO = {S1a:"1단계",S1b:"1단계",S2:"2단계",S3:"3단계",S4:"4단계",S5:"5단계",S6:"6단계"};
+const STAGE = {
+ S1a:{name:"1단계 a: OSM에서 후보 꺼내기",what:"OSM 자료가 있는 23곳만 한다. BigQuery에서 리테일러별 기준일 하루치 상품 주소를 꺼내 후보 목록을 만든다. S1b와 둘 중 하나만 탄다.",in:"config/s0_input.json, brands.json, osm_query.json, retailer_rules.json",out:"candidates/osm_audit.jsonl, osm_candidates.csv, osm_date_report.md",code:"pipeline/s1a_osm.py",cost:"BigQuery 조회(처리량을 먼저 보여 주고 승인 뒤 실행)"},
+ S1b:{name:"1단계 b: 사이트 검색으로 후보 모으기",what:"OSM이 없는 12곳만 한다. EY 엑셀의 검색어를 사이트에 넣고 결과 목록을 끝까지 넘기며 상품 카드를 모은다. 검색어마다 2,000장까지(D184).",in:"config/search_terms.json, search_urls.json",out:"candidates/search_cards.csv, search_reconcile.csv (사람이 적는 파일: search_cards_manual.csv, search_failures.csv)",code:"pipeline/s1b_search.py",cost:"Zyte 유료 호출(건수와 예상 금액을 먼저 보여 주고 승인 뒤 실행)"},
+ S2:{name:"2단계: 1차 거르기",what:"페이지를 열지 않고 상품명과 주소 글자만 보고 브랜드, 제품군, 리리부 단어를 거른다. 같은 주소 중복은 여기서 빼지 않고 S5에서 실제 도착 주소로 본다.",in:"S1 후보 + config/brands.json, categories.json, keywords.json, retailer_rules.json",out:"judgments/step1.csv, step1_summary.csv",code:"pipeline/s2_filter.py",cost:"없음"},
+ S3:{name:"3단계: 페이지 확인",what:"1차를 통과한 상품 주소를 실제로 열어 HTML을 저장하고, 페이지가 살아 있는지, 품절인지 상태만 적는다. 행은 빼지 않는다.",in:"judgments/step1.csv(통과 행), pages_manual.csv",out:"html/*.html.gz, judgments/pages.jsonl",code:"pipeline/s3_pages.py",cost:"Zyte 유료 호출(승인 뒤 실행)"},
+ S4:{name:"4단계: 판매자 판정",what:"S3에서 저장한 HTML을 다시 읽어 본 상품을 누가 파는지(직판, 외부판매자, 브랜드공식점, 리퍼·중고, 확인불가) 구분을 붙인다. 행은 빼지 않는다.",in:"html/*.html.gz, judgments/pages.jsonl, config/retailer_rules.json",out:"judgments/sellers.csv (사람 확인표 sellers_manual.csv가 덮어씀)",code:"pipeline/s4_sellers.py, pipeline/rules/sellers/",cost:"없음(저장 파일만 읽음)"},
+ S5:{name:"5단계: 최종 판정",what:"S2 결과에 S3 페이지 상태와 S4 판매자를 합쳐 남김, 제외, 확인 필요를 정하고, 실제 도착 주소가 같은 행을 뺀다(중복은 이 단계에서만 뺀다). 11월은 뒤에 손 보정(06 문서 2-8a)이 있다.",in:"judgments/step1.csv, pages.jsonl, sellers.csv, candidates/osm_candidates.csv",out:"final/전체판정_내부_….csv, summary.csv, judgments/product_code_evidence.csv",code:"pipeline/s5_judge.py",cost:"없음"},
+ S6:{name:"6단계: 공유본 만들기",what:"내부판을 EY에 보내는 공유본(xlsx)으로 바꾼다. 열 이름을 바꾸고 판매구분(1P/3P) 열을 붙이며, 작업 메모를 지우고, 행 수와 열과 값을 검사한 기록을 남긴다.",in:"final/전체판정_내부_….csv",out:"final/PDP모수_공유용_v3_….xlsx, verify.json, READ.md",code:"pipeline/s6_share.py",cost:"없음"}
+};
+function stageInfo(tag){
+  const s=STAGE[tag]; if(EY||!s) return "";
+  return `<aside class="ph-info" aria-label="${tag} 단계 설명"><div class="it"><span>${tag} = ${s.name}</span></div><p>${s.what}</p><dl><dt>읽는 것</dt><dd><code>${s.in}</code></dd><dt>만드는 것</dt><dd><code>${s.out}</code></dd><dt>코드</dt><dd><code>${s.code}</code></dd><dt>비용</dt><dd>${s.cost}</dd></dl></aside>`;
+}
+function phaseTop(tag,name,io,note){
+  return `<div class="ph-top ${EY?"solo":""}"><div><div class="ph-head"><span class="ph-tag">${EY?STEP_NO[tag]:tag}</span><span class="ph-name">${name}</span><span class="ph-io">${io}</span></div>${note?`<p class="ph-note">${note}</p>`:""}</div>${stageInfo(tag)}</div>`;
+}
+function phase(tag, name, io, note, rows){
+  return `<section class="phase">${phaseTop(tag,name,io,note)}<div class="flow">${rows.join("")}</div></section>`;
+}
+const node = (r,k) => r.s2.nodes[k] || {c:0,reasons:[],ex:[]};
+const s5n = (r,k) => r.s5[k] || {c:0,reasons:[],ex:[]};
+
+/* ---------- 1단계: OSM ---------- */
+function stageInputOSM(r){
+  const o=r.osm, k=keyOf(r), divs=Object.entries(o.divs||{}).map(([d,v])=>`${d} ${fmt(v)}`).join(", ");
+  const rows=[
+    row({cls:"proc",t:"LG OSM 자료의 판매 순위 표와 배너 노출 표에서 이 리테일러의 상품 주소를 조회",d:`요청 기준일 <span class="num">${o.req}</span>. 대상 브랜드와 제품군에 해당하는 전체 행 <span class="num">${fmt(o.audit)}</span>행을 받는다. OSM에 적힌 판매자와 재고 표시는 참고값으로만 받고, 거르는 일은 뒤 단계에서 실제 페이지를 보고 한다.${I(" 조회는 콘솔 04 쿼리(BigQuery, 필터를 끈 audit 보기)로 하고 판매자, 재고, 상품명 참고값은 L1 TRPURC_OSM_PRODUCT_DAILY_L에서 붙인다.")}`,down:o.audit,downLabel:"전체 행"}),
+    row({t:"요청 기준일에 모든 제품군이 충분히 수집됐나?",d:`요청 기준일까지 최근 30일의 날짜별 수집량을 줄 세워 기준량(아래에서 75% 지점)을 잡고, 모든 제품군이 그 80% 이상인 날만 '충분'으로 본다.${ADD_DRY.includes(k)?" 이 리테일러의 건조기는 조회 대상에 따로 더한 제품군이라 이 판단에는 넣지 않는다.":""}`,
+      exit:{label:"아니오",cls:"kind",title:"가장 최근의 충분한 날 사용",d:`이 리테일러는 <b>${o.sel}</b>(${o.lag}일 전) 자료를 썼다. 15일보다 오래된 날짜가 골라지면 따로 확인하는데, 11월에는 23곳 모두 해당이 없었다.`},
+      down:o.sel,downLabel:"사용한 기준일"}),
+    row({t:"같은 리테일러 안에서 같은 주소가 여러 행인가?",d:"판매 순위와 배너 노출의 여러 자리에 같은 상품 주소가 겹쳐 나온다. 주소마다 대표 한 행만 남긴다.",exit:{label:"예",title:"대표 행만 남기고 뺌",c:o.dup,cls:"out"},down:o.kept,downLabel:"남은 행"}),
+    row({t:"주소가 사이트 첫 화면(도메인만 있는 주소)인가?",exit:{title:"후보에서 뺌",c:o.home,d:"상품 페이지 주소가 아니다. 23곳 합계 3행(COSTCO, MEDIAWORLD, AO 각 1행).",cls:"out"},down:o.cand,downLabel:"아니오 → 후보"}),
+  ];
+  if(r.retailer==="COSTCO") rows.push(row({cls:"proc",t:"요청 주소를 영어 페이지로 바꿈",d:"주소 꼬리표를 지우고 <code>?langId=-24</code> (영어)를 붙인다."}));
+  if(STRIP_TAIL[k]) rows.push(row({cls:"proc",t:"요청 주소의 꼬리를 떼고 일반 상품 주소로 바꿈",d:`OSM 주소에 붙은 <code>${STRIP_TAIL[k]}</code> 꼬리를 떼고 연다. 일반 주소가 페이지 없음일 때만 원래 주소를 다시 연다(11월에는 그런 경우가 없었다).`}));
+  rows.push(row({cls:"end",t:`OSM 후보 <span class="num">${fmt(o.cand)}</span>행`,d:`제품군별: ${divs}.${ADD_DRY.includes(k)?" 건조기(DRY)는 OSM 조회 대상 목록에 없어 세탁기 대상 브랜드로 더해 받았다.":""}`,last:true}));
+  return phase("S1a","OSM에서 후보 꺼내기",`후보 <b>${fmt(o.cand)}</b>행`,"이 리테일러는 LG OSM 자료에 있어 사이트 검색을 하지 않는다.",rows);
+}
+
+/* ---------- 1단계: 검색 ---------- */
+function stageInputSearch(r, termIdx){
+  const cfg=SEARCH[keyOf(r)]||{}, s=r.search, t=s.terms[termIdx];
+  const hide = HIDE_PAGES.includes(t.row);
+  const pages=hide?[]:t.pages, retries=pages.filter(p=>p[2]>1).length;
+  const maxC=Math.max(20,...pages.map(p=>p[1]));
+  const cut = t.done==="상한 적용", total=t.auto+t.man;
+  const strip = pages.map(p=>`<div class="pg ${!EY&&p[2]>1?"retry":""}" style="height:${Math.max(3,Math.round(p[1]/maxC*60))}px" title="${p[0]}페이지: 카드 ${p[1]}장${I(`, ${p[2]}번째 시도에 받음`)}"></div>`).join("");
+  const opts = s.terms.map((x,i)=>`<option value="${i}" ${i===termIdx?"selected":""}>${esc(x.kw)}${x.en?" ("+esc(x.en)+")":""} : ${fmt(x.auto+x.man)}장</option>`).join("");
+  const sample = hide?"":t.sample.map(c=>`<li class="ex"><div class="n">${esc(c.n)}</div><div class="m">광고 표시: ${esc(c.ad)}</div></li>`).join("");
+  const stopText = {"상한 적용":"2,000장에 닿아 멈춤","끝 도달":"다음 페이지가 없어 끝","수 불일치":"끝까지 받았으나 화면 표시 수와 다름","원문 0건":"사이트가 0건이라고 표시"}[t.done]||t.done;
+  const note = TERM_NOTES[t.row];
+  const rows=[
+    row({cls:"proc",t:`검색어 하나 고르기: <code>${esc(t.kw)}</code>${t.en?` (${esc(t.en)})`:""}`,d:`EY 검색어 목록(Search Term)의 검색어, 제품군 ${esc(t.cat)}${I(`, 엑셀 ${t.row}행`)}. 이 리테일러 검색어 ${s.terms.length}개를 같은 방식으로 하나씩 수집한다. 목록에서 제외로 표시된 검색어는 수집하지 않는다.`}),
+    row({cls:"proc",t:"검색창에 넣은 것과 같은 주소를 그 나라에서 접속해 연다",d:`${I((cfg.how||"")+", ")}접속 국가 ${GEO[cfg.geo]||""}. 시작 주소 모양: <code>${esc(cfg.start||"")}</code>${cfg.arrival?`. 검색어에 따라 사이트가 분류 화면으로 넘기는 곳이라, 미리 확인해 둔 도착 주소의 1페이지에서 시작한다${I("(10월 도착 주소, D175)")}`:""}${cfg.filter?`. ${cfg.filter}`:""}`,
+      extra:hide?"":`<dl class="kvs"><dt>실제 요청 주소</dt><dd><code>${esc(t.start)}</code></dd>${t.arrive&&t.arrive!==t.start?`<dt>도착 주소</dt><dd><code>${esc(t.arrive)}</code></dd>`:""}</dl>`}),
+  ];
+  if(!EY) rows.push(row({t:"받은 화면이 차단 화면이거나 오류, 빈 화면, 덜 그려진 화면(로딩 자리 남음)인가?",d:"차단: 60KB 미만에 captcha, Access Denied 같은 문구. 2페이지부터 카드가 0장이면 덜 그려졌을 수 있어 다시 받는다.",
+      exit:{title:"같은 페이지를 다시 받기(처음 1번 + 다시 3번)",unit:"페이지",c:retries,label:"예",cls:"chk",d:`이 검색어에서 다시 받은 페이지 ${retries}개(아래 막대의 노란색). 다시 받아도 모두 실패하면 그 검색어는 사람이 직접 확인한다. 로딩 자리가 끝내 남으면 카드가 가장 많이 온 화면을 쓴다.`},down:"카드 읽기",downLabel:"아니오"}));
+  rows.push(row({cls:"proc",t:"화면에서 상품 카드 읽기",d:`카드마다 상품명, 상품 주소, 광고 표시를 적는다. 추천 상품 칸은 뺀다. ${cfg.scroll?"":"페이지 넘기기: "+esc(cfg.page||"")}${cfg.per?`, 한 페이지 ${cfg.per}장`:""}${hide?". 이 검색어는 화면에서 직접 확인했다(아래 결과 칸).":""}`,
+      extra:hide?"":`<div class="strip-wrap"><div class="strip" aria-label="페이지별 카드 수">${strip}</div></div><div class="strip-axis"><span>1페이지</span><span>${pages.length}페이지</span></div>${sample?`<details><summary>1페이지 첫 카드 3장</summary><ul class="exs">${sample}</ul></details>`:""}`}));
+  rows.push(row({t:"모은 카드가 2,000장에 닿았나?",d:`검색어마다 위에서부터 2,000장까지만 쓴다${D("D184")}. 11월 첫 수집은 상한이 1,000장이었고, 그때 1,000장에 닿은 검색어 20개만 상한을 2,000장으로 올려 1페이지부터 다시 받았다(공유본 v3). ${t.cap===2000?"이 검색어가 그 20개 중 하나다.":"이 검색어는 첫 수집에서 1,000장에 닿지 않아 다시 받지 않았다."}`,exit:{title:"2,000장에서 자르고 멈춤",unit:"장",c:cut?t.saved:0,label:"예",cls:"chk",d:cut?`이 검색어가 여기서 멈췄다. 사이트 표시 ${esc(t.shown)}개 중 위에서부터 2,000장.`:"이 검색어는 2,000장에 닿지 않았다."},down:"다음 질문",downLabel:"아니오"}));
+  rows.push(row({t:cfg.scroll?"한 화면에 다 불렀나?":"다음 페이지가 있고 새 카드가 나왔나?",d:cfg.scroll?"Electroplanet은 페이지를 넘기지 않는다. 주소의 p=50이 20개씩 50번째 묶음까지(최대 1,000장)를 한 화면에 불러오고, p=51 이상은 사이트가 결과 없음을 낸다. 11월에 이 한도에 닿은 검색어는 없었다.":`다음 페이지 단추가 없거나, 새 카드가 없거나, 받은 페이지가 앞 페이지와 똑같거나, 사이트가 0건이라고 하면 끝.${cfg.count_stop?" 이 리테일러는 다음 단추가 없어도 화면 표시 전체 수에 닿는 페이지까지 받는다.":""}`,exit:cfg.scroll||hide?null:{label:"예",title:"다음 페이지 받기",cls:"kind",unit:"페이지",c:Math.max(0,pages.length-1),d:"오른쪽 숫자는 이 검색어에서 넘긴 페이지 수"},down:"끝",downLabel:"아니오"}));
+  rows.push(row({cls:"end",t:`이 검색어 결과: 후보 카드 <span class="num">${fmt(total)}</span>장${t.man?` (자동 수집 ${fmt(t.auto)}장 + 직접 확인 ${fmt(t.man)}장)`:""}`,d:hide?esc(note):`${pages.length}페이지. 멈춘 이유: ${esc(stopText)}. 사이트 표시 전체 수 ${esc(t.shown||"없음")}. ${esc(RESULT_TEXT[t.result]||t.result)}.${note?`<br>${esc(note)}`:""}`,cls2:hide,last:true}));
+  const pageCell = x => HIDE_PAGES.includes(x.row) ? "직접 확인" : x.pages.length;
+  const tbl = `<div class="tablewrap"><table class="mini" id="termtable"><thead><tr>${I("<th>엑셀 행</th>")}<th>검색어</th><th>페이지</th>${I("<th>다시 받음</th>")}<th>후보 카드</th><th>사이트 표시</th><th>멈춘 이유</th></tr></thead><tbody>${s.terms.map((x,i)=>`<tr data-i="${i}" class="${i===termIdx?"sel":""}">${I(`<td class="num">${x.row}</td>`)}<td>${esc(x.kw)}${x.en?` <span style="color:var(--muted)">(${esc(x.en)})</span>`:""}</td><td class="num">${pageCell(x)}</td>${I(`<td class="num">${x.pages.filter(p=>p[2]>1).length}</td>`)}<td class="num">${fmt(x.auto+x.man)}</td><td class="num">${HIDE_PAGES.includes(x.row)?"":esc(x.shown)}</td><td>${HIDE_PAGES.includes(x.row)?"직접 확인":esc(x.done)}</td></tr>`).join("")}</tbody></table></div>`;
+  const total_cards = s.cards + s.manual_cards;
+  return `<section class="phase">${phaseTop("S1b","사이트 검색으로 후보 모으기",`검색어 <b>${s.terms.length}</b>개 → 카드 <b>${fmt(total_cards)}</b>장${s.manual_cards?` (직접 확인 ${fmt(s.manual_cards)}장 포함)`:""}`,"검색어 하나를 예로 들어 실제로 몇 페이지를 어떻게 받았는지 보여 준다. 아래 표의 줄이나 목록에서 다른 검색어를 고를 수 있다. 같은 상품이 여러 검색어에 겹쳐 나와도 여기서는 그대로 두고, 5단계에서 중복으로 뺀다.")}
+  <div class="termbar"><label for="termsel">예시 검색어</label><select id="termsel">${opts}</select></div>
+  <div class="flow">${rows.join("")}</div>${tbl}</section>`;
+}
+
+/* ---------- 2단계 ---------- */
+function stageS2(r){
+  const search = r.flow==="검색", k=keyOf(r), b=BRANDS[r.country]||{}, kw=KEYWORDS[r.country]||[];
+  const brandText = Object.entries(b).map(([c,l])=>`${c}: ${l.join(", ")}`).join(" / ");
+  let left = r.n; const rows=[];
+  const step = (o, key) => { const n=node(r,key); left-=n.c; o.down=left; o.exit.c=n.c; o.exit.ex=n.ex; o.exit.reasons=n.reasons; o.exit.kinds=n.kinds; rows.push(row(o)); };
+  const dw = r.country!=="Spain";
+  if(search) step({t:"상품명이나 주소에 대상 브랜드 이름이 있나?",d:`${esc(KO[r.country]||r.country)} 대상 브랜드(EY 경쟁브랜드 시트) ${esc(brandText)}. 건조기는 세탁기 목록을 쓴다.${r.country==="Egypt"||r.country==="UAE"?" 아랍어 표기(ال جي (엘지), سامسونج (삼성) 등)도 상품명 앞 세 단어에서 찾는다.":""}${r.search.manual_cards?" 화면에서 직접 확인해 넣은 카드는 대상 브랜드 카드만 적었다.":""}`,exit:{label:"아니오",title:"①브랜드 제외"},downLabel:"예"},"brand");
+  else step({t:"OSM 브랜드가 이 나라 대상 브랜드 목록에 있나?",d:`${esc(brandText)}. 건조기는 세탁기 목록을 쓴다.${r.retailer==="MOMOSHOP"?" MOMO는 【LG 樂金】처럼 붙은 표기에서 맨 앞 영문 단어만 브랜드로 본다.":""}${dw&&node(r,"dishwasher").c?" 식기세척기 행은 이 질문을 건너뛰고 아래 식기세척기 질문에서 뺀다.":""}`,exit:{label:"아니오",title:"①브랜드 제외"},downLabel:"예"},"brand");
+  if(r.retailer==="MOMOSHOP") step({t:"상품명 맨 앞 【브랜드】가 대상 브랜드인가?",d:"예: 【Opure 臻淨】LG壓縮機… (OSM 브랜드는 LG지만 다른 브랜드의 상품)",exit:{label:"아니오",title:"①브랜드 제외"},downLabel:"예"},"lead_brand");
+  if(!search) step({t:"식기세척기(D/W)인데 스페인이 아닌가?",d:"식기세척기는 스페인만 조사한다.",exit:{label:"예",title:"②제품군 제외"},downLabel:"아니오"},"dishwasher");
+  if(NAME_CODE[r.retailer]) step({t:"상품명이 조사 제품군 밖의 종류나 부품을 가리키나?",d:NAME_CODE[r.retailer],exit:{label:"예",title:"②제품군 또는 ③리리부 제외"},downLabel:"아니오"},"name_code");
+  if(r.retailer==="RTV_EURO_AGD") step({t:"주소 첫 칸(사이트 상품 분류)이 조사 제품군인가?",d:"lodowki (냉장고), pralki (세탁기), suszarki (건조기), pralko-suszarki (세탁건조기), zestawy-pralka-i-suszarka (세탁기+건조기 세트), chlodziarki-do-wina (와인 냉장고), zamrazarki (냉동고)면 통과. laczniki- (연결 키트), wyposazenie- (부속), produkty- (관리 용품), weze- (호스), akcesoria (액세서리), filtry (필터)는 ③리리부, 그 밖은 ②제품군.",exit:{label:"아니오",title:"②제품군 또는 ③리리부 제외"},downLabel:"예"},"url_cat");
+  if(!search) step({t:"OSM 상품명에 TV, 전자레인지 같은 기타 가전 단어만 있고 대상 제품군 단어는 없나?",d:"OSM 제품군 값은 그대로 쓰되, 이런 상품만 뺀다.",exit:{label:"예",title:"②제품군 제외"},downLabel:"아니오"},"osm_neg");
+  if(search) step({t:"상품명과 주소에 조사 대상이 아닌 가전 단어가 있나?",d:"식기세척기, 헤어드라이어, 빨래건조대, 스타일러, 기타 가전(TV, 전자레인지, 오븐 등) 단어. 이런 단어가 있어도 상품명 앞 8단어에 대상 제품군 단어가 있으면 묶음 상품으로 보고 남긴다. 상품명 앞쪽이 냉동고면 냉장고에 포함하고 메모만 남긴다.",exit:{label:"예",title:"②제품군 제외"},downLabel:"아니오"},"cat_neg");
+  step({t:"상품명에 이 나라 리리부 제외 단어가 있나?",d:`EY 제외키워드 시트의 ${esc(KO[r.country]||r.country)} 단어 ${kw.length}개. 예: ${kw.slice(0,6).map(x=>esc(x[1])).join(", ")}${kw.length>6?" …":""}. 리퍼비시 (재정비품), 리셀 (중고, 전시품), 부품으로 나뉜다.`,exit:{label:"예",title:"③리리부 제외"},downLabel:"아니오"},"keyword");
+  const ur = URL_RULE[k]||URL_RULE[r.country];
+  if(ur) step({t:"주소에 이 리테일러의 제외 단어가 있나?",d:ur,exit:{label:"예",title:"③리리부 제외"},downLabel:"아니오"},"url_rule");
+  const memo=r.s2.memo||[];
+  rows.push(row({t:`상품명 앞 4단어에 부품으로 의심되는 단어(filter, hose, kit 등)가 있${search?"거나, 대상 브랜드 이름이 둘 이상 나오":""}나?`,d:"공식 제외키워드에 없는 단어라 여기서는 빼지 않고 메모만 남긴다. 판매자와 페이지 분류는 뒤 단계에서 다른 행과 똑같이 본다.",exit:{label:"예",cls:"chk",title:"메모만 남기고 계속",c:r.s2.check},down:left,downLabel:"계속"}));
+  rows.push(row({cls:"end",t:`페이지 확인으로 넘어가는 행 <span class="num">${fmt(r.s2.pass)}</span>`,d:memo.length?"메모가 붙은 행: "+memo.map(([m,c])=>`${esc(m)} ${fmt(c)}`).join(", "):"",last:true}));
+  return phase("S2","1차 거르기: 상품명과 주소만 보고",`<b>${fmt(r.n)}</b>행 → <b>${fmt(r.s2.pass)}</b>행`,"페이지를 열지 않고 글자만 본다. 위에서부터 차례로 묻고, 처음 걸린 칸에서 그 행은 멈춘다. 제외 행도 지우지 않고 제외단계와 제외사유를 적어 남긴다.",rows);
+}
+
+/* ---------- 3단계 ---------- */
+function stageS3(r){
+  const s=r.s3, st=s.status, browserFirst=BROWSER_FIRST.includes(r.retailer), manual=s.method.manual||0;
+  const gone = Object.entries(st).filter(([x])=>/^없음\((404|410|제목)/.test(x)).reduce((a,[,v])=>a+v,0);
+  const exFor = (pred)=>Object.entries(s.ex).filter(([x])=>pred(x)).flatMap(([x,v])=>v.map(e=>({...e,why:"상태: "+x+(e.f?` → ${e.f}`:"")})));
+  const rows=[
+    row({cls:"proc",t:`겹치지 않는 상품 주소 <span class="num">${fmt(s.urls)}</span>개를 그 나라에서 접속해 열기`,d:`1차를 통과한 행의 주소를 한 번씩 연다. 받은 화면은 저장해 두고 뒤 단계가 다시 읽는다.${I(" Zyte(유료 수집 서비스)로 열며, 한 곳에 몰리지 않게 리테일러당 동시에 15개까지만 연다.")}`}),
+  ];
+  if(!EY){
+    rows.push(row({t:"이 리테일러는 처음부터 브라우저 방식으로 열게 정해 두었나?",d:"FALABELLA, Appliance Online, Sharaf DG가 해당한다.",exit:{label:browserFirst?"예 (이곳)":"예",cls:"kind",title:"브라우저 방식으로 시작",unit:"개",c:s.browser_first,d:browserFirst?"이 리테일러가 여기에 해당한다.":"이 리테일러는 해당 없음."},down:s.urls-s.browser_first-manual,downLabel:"아니오 → HTML 방식"}));
+    rows.push(row({t:"받은 HTML이 차단 화면인가?",d:`60KB 미만이면서 captcha, Access Denied, Just a moment 같은 문구가 있거나 제목이 없으면 차단으로 본다.${r.retailer==="Appliance Online"?" Appliance Online은 첫 화면 껍데기가 와도 차단으로 본다.":""}`,exit:{label:"예",cls:"chk",title:"같은 주소를 브라우저 방식으로 다시 열기",unit:"개",c:s.escal,d:"그래도 차단이면 '차단화면'으로 남기고 사람이 연다."},down:"상태 판정",downLabel:"아니오"}));
+  }
+  if(manual) rows.push(row({cls:"hum",t:`브라우저로 직접 연 페이지 <span class="num">${fmt(manual)}</span>개`,d:(MANUAL_PAGE[r.retailer]||"자동 수집이 되지 않은 주소를 브라우저로 직접 열었다.")+I(" 결과는 judgments/pages_manual.csv로 넣었다(D164, D176)."),exit:{label:"결과",cls:"hum",title:"직접 연 화면의 상태를 씀",unit:"개",c:manual}}));
+  rows.push(row({t:"사이트가 404, 410 (페이지 없음)을 돌려줬나? 또는 제목이 page not found나 404로 시작하나?",d:"410이면서 상품 제목과 ausverkauft (매진), AGOTADO (품절), niet meer (더 이상 없음) 같은 단종 문구가 있으면 '영구품절'.",exit:{label:"예",title:"상태 '없음' 또는 '영구품절'",unit:"개",c:gone+(st["영구품절"]||0),ex:exFor(x=>/^없음\((404|410|제목)/.test(x)||x==="영구품절")},down:"계속",downLabel:"아니오"}));
+  if(S3_MARK[r.retailer]) { const mk=Object.keys(st).filter(x=>x!=="정상"&&!/^없음\((404|410|제목)/.test(x)&&x!=="영구품절"); rows.push(row({t:"이 리테일러만의 품절 또는 판매 안 함 표시가 있나?",d:S3_MARK[r.retailer],exit:{label:"예",title:mk.map(x=>`상태 '${esc(x)}'`).join(", ")||"해당 표시",unit:"개",c:mk.reduce((a,x)=>a+st[x],0),ex:exFor(x=>mk.includes(x))},down:"정상",downLabel:"아니오"})); }
+  rows.push(row({cls:"end",t:`정상 <span class="num">${fmt(st["정상"]||0)}</span>개`,d:`${I(`받은 방식: ${Object.entries(s.method).map(([x,v])=>`${{zyte_html:"HTML",zyte_browser:"브라우저",manual:"직접 확인"}[x]||x} ${fmt(v)}`).join(", ")}. `)}${s.path_read*2>=s.urls?`사이트의 분류 경로('홈 > 대분류 > 소분류')를 읽은 페이지 ${fmt(s.path_read)}개${s.paths.length?`. 많이 나온 경로: ${s.paths.slice(0,2).map(([p,c])=>`${esc(p)} (${fmt(c)})`).join(" / ")}`:""}`:""}`,last:true}));
+  return phase("S3","상품 페이지 열어 보기",`주소 <b>${fmt(s.urls)}</b>개`,"여기서는 행을 빼지 않는다. 페이지 상태만 적어 두고, 빼는 일은 판매자를 본 뒤 5단계 최종 판정에서 한다.",rows);
+}
+
+/* ---------- 4단계 ---------- */
+function stageS4(r){
+  const k=keyOf(r), fn=FN[k], tree=SELLER[fn]||[], s=r.s4;
+  const mm = MM[r.country]||{};
+  const rows=[];
+  const cnt = key => Object.values((s.steps||{})[key]||{}).reduce((a,b)=>a+b,0);
+  const pills = (obj, fallback) => { const e=Object.entries(obj||{}).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]); return e.length ? e.map(([kk,v])=>`<span class="pill ${KCLS[kk]||""}">${kk} ${fmt(v)}</span>`).join(" ") : `<span class="pill ${KCLS[fallback]||""}">${fallback}</span>`; };
+  const F = tree.findIndex(t=>t[1]==="fork");
+  const B = F<0 ? tree.length : (()=>{ const j=tree.findIndex((t,i)=>i>F&&t[0].startsWith("(")); return j<0?tree.length:j; })();
+  const idxs = Object.keys(s.steps||{}).filter(x=>/^\d+$/.test(x)).map(Number);
+  const sumWhere = pred => idxs.filter(pred).reduce((a,i)=>a+cnt(i),0);
+  const after = i => (F<0||i<F) ? sumWhere(j=>j>i) : (i<B ? sumWhere(j=>j>i&&j<B) : sumWhere(j=>j>i));
+  const inTree = sumWhere(()=>true), outside = s.n - inTree;
+  rows.push(row({cls:"proc",t:`저장한 화면에서 본 상품의 판매자 읽기 <span class="num">${fmt(s.n)}</span>개`,d:`${I(`판매자 판정 함수 <code>${fn}</code>. `)}판정 기준은 본 상품의 판매자다. 추천 상품이나 다른 판매자 목록에 나오는 판매자는 쓰지 않는다. 상태가 정상, 품절, 판매중단인 페이지만 읽는다.${outside?` 이 중 ${fmt(outside)}개는 화면에서 직접 확인한 값으로 정해져(맨 아래 칸) 아래 갈래 숫자에는 넣지 않았다.`:""}`,down:inTree,downLabel:"페이지"}));
+  tree.forEach((st,i)=>{
+    let [q,on,kind,note]=st; q=q.replace("__TITLE__",mm.title||"").replace("__PHRASE__",mm.phrase||""); note=(note||"").replace("__TITLE__",mm.title||"").replace("__FALLBACK__",mm.fallback||""); note=SELLER_NOTES[note]||note;
+    const kname = K[kind];
+    const c = cnt(i);
+    const isLast = i===tree.length-1&&!TITLE_REFURB[k]&&!s.manual;
+    if(on==="fork"){ const yes=sumWhere(j=>j>F&&j<B), no=sumWhere(j=>j>=B); rows.push(row({t:q,d:`예이면 바로 아래 질문들로, 아니오이면 괄호로 시작하는 질문으로 간다. 아니오로 간 페이지 <b class="num">${fmt(no)}</b>개.`,down:yes,downLabel:"예"})); return; }
+    if(on==="note"){ rows.push(row({cls:"proc",t:q,d:esc(note),exit:c?{label:"결과",cls:"kind",title:pills(s.steps[i]),c,unit:"개"}:null,last:isLast,down:isLast?undefined:after(i),downLabel:"계속"})); return; }
+    if(on==="end"){ rows.push(row({cls:"proc",t:q,exit:{label:"결과",cls:"kind",title:pills(s.steps[i],kname),c,unit:"개",d:esc(note||"")},last:isLast,down:isLast?undefined:(F>=0&&i>F&&i<B?sumWhere(j=>j>=B):after(i)),downLabel:F>=0&&i>F&&i<B?"예 갈래 끝, 아니오 갈래로":"다음"})); return; }
+    rows.push(row({t:q,exit:{label:on==="y"?"예":"아니오",cls:"kind",title:pills(s.steps[i],kname),c,unit:"개",d:esc(note||"")},down:after(i),downLabel:on==="y"?"아니오":"예"}));
+  });
+  const tc = (s.steps||{}).title||{};
+  if(TITLE_REFURB[k]) rows.push(row({t:`(모든 결과 뒤에) 본 상품 제목에 ${TITLE_REFURB[k]}가 있나?`,d:"판매자와 상관없이 리퍼·중고로 바꾼다.",exit:{label:"예",cls:"kind",title:`<span class="pill kr">리퍼·중고</span>`,c:Object.values(tc).reduce((a,b)=>a+b,0),unit:"개"},last:!s.manual}));
+  if(s.manual) rows.push(row({cls:"hum",t:`화면에서 직접 확인한 판매자 <span class="num">${fmt(s.manual)}</span>개`,d:(MANUAL_SELLER[r.retailer]||"")+I(" judgments/sellers_manual.csv의 값이 자동 판정을 덮어쓴다(D168, D176, D178, D182)."),exit:{label:"결과",cls:"hum",title:pills(s.manual_kinds),c:s.manual,unit:"개"},last:true}));
+  const kinds = Object.entries(s.kinds).sort((a,b)=>b[1]-a[1]);
+  const res = `<div class="flow" style="margin-top:16px"><div class="row last" style="display:block;grid-column:1/-1"><div class="exit kind"><div class="et"><span>이 단계 결과(구분별 합계)</span><span class="c">${fmt(s.n)}개</span></div><ul class="reasons">${kinds.map(([kk,c])=>`<li><span><span class="pill ${KCLS[kk]}">${kk}</span></span><span class="num">${fmt(c)}</span></li>`).join("")}</ul><div class="ed" style="margin-top:6px">많이 나온 판매자: ${s.top.map(([n,c])=>`${esc(n)} ${fmt(c)}`).join(", ")}</div><details><summary>구분별 실제 예시와 근거</summary>${Object.entries(s.ex).map(([kk,l])=>`<div style="margin-top:8px"><span class="pill ${KCLS[kk]}">${kk}</span>${exList(l.map(e=>({n:e.s||"(이름 없음)",u:e.u,why:e.why})))}</div>`).join("")}</details></div></div></div>`;
+  return `<section class="phase">${phaseTop("S4","판매자 판정: 누가 파는 상품인가",`페이지 <b>${fmt(s.n)}</b>개`,"이 리테일러에 쓰는 판정 순서다. 위에서부터 묻고 처음 답이 나온 곳에서 판매자 구분이 정해진다. 여기서도 행을 빼지 않고 구분만 붙인다. 숫자의 단위는 페이지(주소) 개수다.")}<div class="flow">${rows.join("")}</div>${res}</section>`;
+}
+
+/* ---------- 5단계 ---------- */
+function stageS5(r){
+  const k=keyOf(r), rows=[]; let left=r.s2.pass;
+  const put=(o,key)=>{const n=s5n(r,key); left-=n.c; o.exit.c=n.c; o.exit.ex=n.ex; o.exit.reasons=n.reasons; o.exit.kinds=n.kinds; o.down=left; rows.push(row(o));};
+  const unk = UNKNOWN_RULES[k]||UNKNOWN_RULES[r.retailer]||[];
+  const exc = EXCEPTIONS[k]||[];
+  put({t:"페이지 상태가 '없음'(404, 410, 제목 page not found, not-found 주소로 이동, 판매 안 함 안내)인가?",exit:{label:"예",title:"④페이지없음 제외"},downLabel:"아니오"},"page_none");
+  put({t:"페이지 상태가 '영구품절'(단종 문구)인가?",exit:{label:"예",title:"④영구품절 제외"},downLabel:"아니오"},"page_perm");
+  if(ACCESSORY[r.retailer]) put({t:`페이지의 사이트 분류 경로에 ${ACCESSORY[r.retailer]}가 있나?`,exit:{label:"예",title:"③리리부 제외(부품)"},downLabel:"아니오"},"accessory");
+  if(r.retailer==="Electroplanet") rows.push(row({t:"페이지의 사이트 분류 경로가 조사 제품군 밖 가전인가?",d:"cuisson (조리), lave-vaisselle (식기세척기), four (오븐), micro-ondes (전자레인지), climatiseur (에어컨), hotte (후드) 등. 11월 회차에서 이 칸에 걸린 행은 없었다(그런 상품은 2단계의 상품명 약어에서 먼저 빠졌다).",exit:{label:"예",title:"②제품군 제외",c:0},down:left,downLabel:"아니오"}));
+  const ur=s5n(r,"unknown_rule"), ck=s5n(r,"check");
+  left-=ur.c;
+  rows.push(row({t:"판매자 구분이 '확인불가'이고, 그 근거가 바로 빼는 규칙에 해당하나?",d:unk.length?"이 리테일러의 규칙: "+unk.map(u=>`'${esc(u[0])}' → ${u[1]}(${esc(u[2])})`).join("; "):"이 리테일러에는 바로 빼는 규칙이 없다.",exit:{label:"예",title:unk.length?"규칙의 단계로 제외":"해당 규칙 없음",c:ur.c,ex:ur.ex,reasons:ur.reasons,kinds:ur.kinds},down:left,downLabel:"아니오"}));
+  rows.push(row({t:"판매자 구분이 '확인불가'인데 위 규칙에 해당하지 않나?",d:"판매자를 확인하지 못한 행은 빼지 않고 '판매자 확인 불가' 메모를 달아 다음 질문으로 보낸다. 뒤에서 품절이나 중복으로 빠지지 않으면 포함으로 남는다.",exit:{label:"예",cls:"chk",title:"메모를 달고 계속(끝까지 남으면 포함)",c:ck.c,ex:ck.ex,reasons:ck.reasons,kinds:ck.kinds},down:left,downLabel:"계속"}));
+  const so=s5n(r,"seller_out"), ex=s5n(r,"exception");
+  rows.push(row({t:"판매자 구분이 외부판매자, 브랜드공식점, 리퍼·중고인가?",d:"35곳 모두 본 상품 판매자가 리테일러 자신이 아니면 뺀다. 예이면 먼저 아래 예외 목록을 본다.",exit:{label:"예",cls:"kind",title:"예외 목록 확인으로",c:so.c+ex.c,d:"바로 아래 질문"},down:left-so.c-ex.c,downLabel:"아니오(직판)"}));
+  left-=so.c;
+  rows.push(row({t:"포함하기로 한 예외 판매자인가?",d:exc.length?exc.map(e=>`${e[0]}: ${esc(e[1])}`).join("; ")+". 예외에 해당하면 메모에 'EY 검토 기준 포함'과 예외 번호를 적고 포함한다.":"이 리테일러에는 예외가 없다.",exit:{label:"아니오",title:"③리리부 제외(판매자)",c:so.c,ex:so.ex,reasons:so.reasons,kinds:so.kinds},down:left,downLabel:ex.c?`예외 ${fmt(ex.c)}행을 합친 남은 행`:"남은 행"}));
+  const sd=s5n(r,"page_soldout");
+  if(sd.c||["EXTRA","DIENMAYXANH","MAGAZINELUIZA"].includes(r.retailer)){ left-=sd.c; rows.push(row({t:"페이지 상태가 '품절' 또는 '판매중단'인가?",d:"이 두 상태는 판매자를 먼저 보고 나서 뺀다. 그래서 외부 판매자의 품절 상품은 위에서 ③리리부로 먼저 빠진다.",exit:{label:"예",title:"④품절 또는 ④판매중단 제외",c:sd.c,ex:sd.ex,reasons:sd.reasons,kinds:sd.kinds},down:left,downLabel:"아니오"})); }
+  const dp=s5n(r,"dup2"); left-=dp.c;
+  rows.push(row({t:"실제로 도착한 주소가 앞 행과 같은 상품인가?",d:`같은 리테일러에서 아직 빠지지 않은 행끼리 도착 주소를 비교한다. http와 www, 끝의 /, # 뒤, 대소문자 차이는 무시하고, 페이지가 알려 주는 대표 주소(canonical)는 쓰지 않는다. ${DEDUPE[r.retailer]?DEDUPE[r.retailer]+" ":""}행번호가 앞선 행을 남긴다.`,exit:{label:"예",title:"④중복 제외",c:dp.c,ex:dp.ex,reasons:dp.reasons,kinds:dp.kinds},down:left,downLabel:"아니오"}));
+  const rc=s5n(r,"recheck");
+  if(rc.c){ left-=rc.c; rows.push(row({t:"실제 페이지의 상품이 대상 브랜드나 대상 제품군이 아닌 것으로 확인됐나?",d:"OSM의 브랜드, 제품코드가 실제 페이지의 상품과 다른 행은 EY 답변에 따라 실제 페이지 상품 기준으로 판정했다. 검색 행에서는 검색어 제품군과 실제 제품군이 다르거나, 상품명에 대상 브랜드 글자가 있어도 실제 브랜드가 다른 상품이 여기에 해당한다. 사유는 공유본의 제외사유와 메모에 적었다.",exit:{label:"예",title:"①브랜드 또는 ②제품군 제외",c:rc.c,ex:rc.ex,reasons:rc.reasons,kinds:rc.kinds},down:left,downLabel:"아니오"})); }
+  const kp=s5n(r,"keep");
+  rows.push(row({cls:"end",t:`포함 <span class="num">${fmt(kp.c+ck.c+ex.c)}</span>행`,d:`직판 ${fmt(kp.c)}행, 예외 판매자 ${fmt(ex.c)}행, 판매자 확인 불가 ${fmt(ck.c)}행.`,last:true}));
+  const inc = kp.c+ck.c+ex.c;
+  return phase("S5","최종 판정",`<b>${fmt(r.s2.pass)}</b>행 → 포함 <b>${fmt(inc)}</b>행`,"페이지 상태와 판매자를 합쳐 마지막으로 거른다. 순서는 페이지 없음과 영구품절, 부속품 분류, 판매자, 품절과 판매중단, 중복이다.",rows);
+}
+
+/* ---------- 6단계 ---------- */
+const STAGES = ["①브랜드","②제품군","③리리부","④페이지없음","④영구품절","④품절","④판매중단","④중복"];
+function stageS6(r){
+  const s=r.s6, sale=Object.entries(s.sale).sort((a,b)=>b[1]-a[1]).map(([x,v])=>`${esc(x||"(빈칸)")} ${fmt(v)}`).join(", ");
+  const tbl=`<table class="mini" style="max-width:420px"><thead><tr><th>모수 포함 여부</th><th>제외단계</th><th>행 수</th></tr></thead><tbody><tr><td>포함</td><td></td><td class="num">${fmt(s.inc)}</td></tr>${STAGES.filter(x=>s.stage[x]).map(x=>`<tr><td>제외</td><td>${x}</td><td class="num">${fmt(s.stage[x])}</td></tr>`).join("")}<tr><td><b>합계</b></td><td></td><td class="num"><b>${fmt(s.rows)}</b></td></tr></tbody></table>`;
+  const rows=[
+    row({cls:"proc",t:"판정 결과를 공유본 v3의 열로 옮기기",d:`포함과 제외를 '모수 포함 여부' 열에 적는다. 제외 행도 지우지 않고 제외단계와 제외사유를 남긴다.${I(" 내부판의 '남김'과 '확인 필요'는 모두 '포함'이 된다. 내부 열 OSM_RK, OSM_SOURCE_TYPE은 빼고, 판매자근거, 메모, 제외사유에서 작업 메모(날짜, 작업 도구, 결정 번호)를 지운다(D183).")} v3의 행번호는 1부터 새로 매겨 v2의 행번호와 다르다.`}),
+    row({cls:"proc",t:"판매구분(1P/3P) 열",d:"직판 → 1P(직판), 외부판매자와 브랜드공식점 → 3P(입점), 확인불가 → 확인불가. 리퍼·중고이거나 판매자를 보기 전에 제외된 행은 빈칸이다(두레이 #203)."}),
+    row({cls:"end",t:`공유본 v3에서 이 리테일러: 포함 <span class="num">${fmt(s.inc)}</span>행 / 전체 <span class="num">${fmt(s.rows)}</span>행`,d:`포함 행의 판매구분: ${sale}`,extra:tbl,last:true})
+  ];
+  return phase("S6","공유본",`포함 <b>${fmt(s.inc)}</b>행`,"공유본 엑셀에서 국가와 리테일러로 걸러 세면 아래 숫자와 같다.",rows);
+}
+
+/* ---------- 화면 ---------- */
+let current=null, termIdx=0;
+function defaultTerm(r){
+  if(r.flow!=="검색") return 0;
+  const t=r.search.terms; let i=t.findIndex(x=>x.done==="상한 적용");
+  if(i<0){ i=0; t.forEach((x,j)=>{ if(!HIDE_PAGES.includes(x.row) && x.auto+x.man>t[i].auto+t[i].man) i=j; }); }
+  return i;
+}
+function render(){
+  const r=current, inc=r.s6.inc;
+  const head = `<div class="head"><div><div class="name">${esc(KO[r.country]||r.country)} ${esc(nice(r))}</div><div class="sub">${r.flow==="검색"?"검색 방식":"OSM 방식"}${I(` | 판매자 판정 함수 <code>${FN[keyOf(r)]}</code>`)}</div></div></div>
+  <div class="funnel"><span>후보 <b>${fmt(r.n)}</b>행</span><span class="ar">→</span><span>1차 통과 <b>${fmt(r.s2.pass)}</b>행</span><span class="ar">→</span><span>페이지 확인 <b>${fmt(r.s3.urls)}</b>개 주소</span><span class="ar">→</span><span>공유본 포함 <b>${fmt(inc)}</b>행</span></div>`;
+  const view=document.getElementById("view");
+  view.innerHTML = head + (r.flow==="검색"?stageInputSearch(r,termIdx):stageInputOSM(r)) + stageS2(r) + stageS3(r) + stageS4(r) + stageS5(r) + stageS6(r);
+  const sel=document.getElementById("termsel");
+  if(sel) sel.addEventListener("change",e=>{termIdx=+e.target.value; keepScroll(render);});
+  const tb=document.getElementById("termtable");
+  if(tb) tb.addEventListener("click",e=>{const tr=e.target.closest("tr[data-i]"); if(tr){termIdx=+tr.dataset.i; keepScroll(render);}});
+}
+function keepScroll(fn){const y=window.scrollY; fn(); window.scrollTo(0,y);}
+function select(r, scroll){
+  current=r; termIdx=defaultTerm(r);
+  document.querySelectorAll(".chip").forEach(c=>c.setAttribute("aria-pressed", c.dataset.key===keyOf(r)?"true":"false"));
+  try{ history.replaceState(null,"","#"+keyOf(r).replace(/[^A-Za-z0-9]+/g,"-")); }catch(e){}
+  render();
+  if(scroll) document.getElementById("view").scrollIntoView({behavior:"smooth",block:"start"});
+}
+function chips(){
+  const mk = r=>`<button class="chip" type="button" data-key="${esc(keyOf(r))}" aria-pressed="false">${esc(nice(r))} <span class="co">${esc(KO[r.country]||r.country)} ${fmt(r.s6.inc)}</span></button>`;
+  const sorted = list => list.slice().sort((a,b)=>(KO[a.country]||a.country).localeCompare(KO[b.country]||b.country,"ko"));
+  document.getElementById("chips-search").innerHTML = sorted(DATA.filter(r=>r.flow==="검색")).map(mk).join("");
+  document.getElementById("chips-osm").innerHTML = sorted(DATA.filter(r=>r.flow!=="검색")).map(mk).join("");
+  document.querySelectorAll(".chip").forEach(c=>c.addEventListener("click",()=>select(DATA.find(r=>keyOf(r)===c.dataset.key),true)));
+}
+function intro(){
+  const rows=DATA.reduce((a,r)=>a+r.s6.rows,0), inc=DATA.reduce((a,r)=>a+r.s6.inc,0);
+  const st={}; DATA.forEach(r=>Object.entries(r.s6.stage).forEach(([x,v])=>st[x]=(st[x]||0)+v));
+  document.getElementById("eyebrow").textContent = `PDP 모수 | 2026년 11월 회차 | 공유본 v3 (2026-11-30, ${fmt(rows)}행)`;
+  document.getElementById("stagemap").innerHTML = EY
+    ? `<span>순서:</span><code>1단계</code><span>후보 모으기(OSM 또는 사이트 검색) →</span><code>2단계</code><span>1차 거르기 →</span><code>3단계</code><span>페이지 확인 →</span><code>4단계</code><span>판매자 판정 →</span><code>5단계</code><span>최종 판정 →</span><code>6단계</code><span>공유본</span>`
+    : `<span>S는 단계(Stage) 번호다. 순서:</span><code>S1a 또는 S1b</code><span>후보 모으기 →</span><code>S2</code><span>1차 거르기 →</span><code>S3</code><span>페이지 확인 →</span><code>S4</code><span>판매자 판정 →</span><code>S5</code><span>최종 판정 →</span><code>S6</code><span>공유본. 매달 처음 EY 엑셀을 설정 파일로 옮기는 S0(입력 준비)은 이 화면에 없다.</span>`;
+  document.getElementById("total").innerHTML = `<b>25개국 35개 리테일러 전체</b> ${fmt(rows)}행 = 포함 <b class="num">${fmt(inc)}</b> + 제외 <b class="num">${fmt(rows-inc)}</b> (${STAGES.filter(x=>st[x]).map(x=>`${x} ${fmt(st[x])}`).join(", ")})`;
+  document.getElementById("foot").innerHTML = EY
+    ? `숫자는 공유본 v3(PDP모수_공유용_v3_검색상한2000재수집_25개국_35개리테일러_전체판정_65420행_20261130.xlsx)의 행을 리테일러별로 센 것이다. 예시에 적힌 '행 N'은 공유본의 행번호이고, 사유와 메모와 판매자 근거는 공유본에 적힌 글자 그대로다. 4단계의 갈래별 숫자는 공유본의 판매자근거 글을 보고 어느 질문에서 구분이 정해졌는지 센 것이다. 사이트 검색과 상품 페이지 확인은 2026-11-23부터 11-29 사이에 했고, OSM 자료의 기준일은 리테일러별로 11-18부터 11-22 사이다.`
+    : `자료: <code>runs/2026-11/</code>의 <code>candidates/</code>, <code>logs/search_pages.jsonl</code>과 <code>logs/search_pages_v3_2000.jsonl</code>(재수집 20개 검색어), <code>logs/s3_pages_fetch.jsonl</code>, <code>judgments/</code>, <code>final/전체판정_내부_65420행_20261130.csv</code>, 공유본 v3 xlsx. 화면의 사유, 메모, 근거 글자는 공유본 v3에 적힌 것이다(내부판 작업 메모는 S6 규칙대로 지워진 상태). 규칙은 <code>config/*.json</code>과 <code>pipeline/</code> 코드에서 옮겼고 2026-11-30에 코드와 다시 대조했다. 4단계 갈래 숫자는 저장된 판매자 근거 문구를 보고 어느 질문에서 구분이 정해졌는지 다시 센 것이다. 5단계의 '실제 페이지 상품 기준' 칸은 S5 뒤 손 보정(06 문서 2-8a, D179, D180, D182)이다.`;
+}
+intro(); chips();
+const fromHash = location.hash.slice(1);
+select(DATA.find(r=>keyOf(r).replace(/[^A-Za-z0-9]+/g,"-")===fromHash) || DATA.find(r=>r.retailer==="RTV_EURO_AGD"), false);
+</script>

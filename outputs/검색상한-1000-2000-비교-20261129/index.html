@@ -1,0 +1,126 @@
+<title>검색 상한 1,000 대 2,000</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* 배치: 위에서 결론 숫자 → 검색어별 표(막대에 1,000과 2,000 눈금) */
+:root{--bg:#f6f7f6;--panel:#ffffff;--fg:#1d2422;--muted:#5d6966;--line:#d9dfdc;--v2:#a9b4b0;--v3:#0f7b6c;--disp:#c2571a;--up:#0f7b6c;--down:#b3412e;
+--f-body:"IBM Plex Sans KR",system-ui,-apple-system,"Apple SD Gothic Neo",sans-serif;--f-num:"IBM Plex Mono",ui-monospace,Menlo,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121716;--panel:#1a2120;--fg:#e4ebe8;--muted:#9aa7a3;--line:#2c3533;--v2:#56625e;--v3:#3fbfa8;--disp:#ee8a4c;--up:#3fbfa8;--down:#f07b66;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#121716;--panel:#1a2120;--fg:#e4ebe8;--muted:#9aa7a3;--line:#2c3533;--v2:#56625e;--v3:#3fbfa8;--disp:#ee8a4c;--up:#3fbfa8;--down:#f07b66;color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-body);font-size:15px;line-height:1.6}
+.wrap{max-width:1180px;margin:0 auto;padding-block:32px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:28px}
+h1{font-size:1.75rem;line-height:1.25;margin:0;text-wrap:balance;font-weight:700}
+h2{font-size:1.15rem;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--muted);max-width:68ch;margin:6px 0 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.kpi .l{font-size:.8rem;color:var(--muted);letter-spacing:.02em}
+.kpi .v{font-family:var(--f-num);font-size:1.35rem;font-variant-numeric:tabular-nums;margin-top:2px}
+.kpi .s{font-size:.82rem;color:var(--muted)}
+.groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.gcard{background:var(--panel);border:1px solid var(--line);border-top:3px solid var(--v3);border-radius:8px;padding:14px 16px}
+.g-cap{border-top-color:var(--disp)} .g-site{border-top-color:var(--v2)} .g-manual{border-top-color:var(--muted)}
+.gname{font-weight:700} .gnum{font-family:var(--f-num);font-size:1.6rem;font-variant-numeric:tabular-nums} .gnum small{font-family:var(--f-body);font-size:.8rem;color:var(--muted);margin-left:6px}
+.gsub{font-size:.84rem;color:var(--muted);font-variant-numeric:tabular-nums}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:.84rem;color:var(--muted);margin-bottom:8px}
+.legend i{display:inline-block;width:14px;height:10px;border-radius:2px;vertical-align:middle;margin-right:5px}
+.tablebox{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:.88rem}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:.76rem;color:var(--muted);font-weight:500;letter-spacing:.02em;position:sticky;top:0;background:var(--panel)}
+tr.grp th{background:var(--bg);font-weight:400;color:var(--muted);font-size:.84rem} tr.grp b{color:var(--fg);margin-right:8px}
+.n{font-family:var(--f-num);font-variant-numeric:tabular-nums;white-space:nowrap} .strong{font-weight:500} .small{color:var(--muted)}
+.kw{font-weight:500} .ko{color:var(--muted);font-weight:400} .ret{font-size:.8rem;color:var(--muted)}
+.term{min-width:200px} .barcell{min-width:260px}
+.bar{position:relative;height:14px;background:var(--bg);border-radius:3px;overflow:hidden}
+.seg{position:absolute;left:0;top:0;bottom:0} .seg.v3{background:var(--v3)} .seg.v2{background:var(--v2)}
+.mk{position:absolute;top:-2px;bottom:-2px;width:0} .mk.cap{border-left:1px dashed var(--fg);opacity:.45} .mk.disp{border-left:2px solid var(--disp)}
+.barnote{font-family:var(--f-num);font-size:.74rem;color:var(--muted);margin-top:3px;font-variant-numeric:tabular-nums}
+.d{font-size:.78rem;margin-left:4px} .d.up{color:var(--up)} .d.down{color:var(--down)} .d.zero{color:var(--muted)}
+.notes{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.notes ul{margin:0;padding-left:1.1em;display:grid;gap:6px;max-width:80ch}
+.foot{font-size:.8rem;color:var(--muted)}
+.sumbox{max-width:640px} table.sum{min-width:0;font-size:.95rem} table.sum th[scope=row]{font-weight:500;color:var(--fg);font-size:.95rem} table.sum td,table.sum thead th{text-align:right} table.sum thead th:first-child{text-align:left}
+.worten{display:grid;gap:14px} .worten h2,.worten h3{margin:0} .worten h3{font-size:1rem;margin-top:6px}
+.answer{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--v3);border-radius:8px;padding:14px 18px;max-width:86ch} .answer b{display:block;font-size:.8rem;color:var(--muted);font-weight:500;margin-bottom:2px}
+.wl{margin:0;padding-left:1.1em;display:grid;gap:6px;max-width:86ch}
+table.wt{min-width:820px} table.same{min-width:520px}
+code{font-family:var(--f-num);font-size:.85em}
+</style>
+<div class="wrap">
+<header>
+<h1>검색 상한 1,000개 대 2,000개</h1>
+</header>
+<section><div class="tablebox sumbox"><table class="sum"><thead><tr><th></th><th>v2 (상한 1,000개)</th><th>v3 (상한 2,000개)</th><th>차이</th></tr></thead><tbody><tr><th scope="row">전체 URL 개수</th><td class="n">59,725</td><td class="n">65,420</td><td class="n strong">+5,695</td></tr><tr><th scope="row">최종 모수</th><td class="n">10,859</td><td class="n">10,965</td><td class="n strong">+106</td></tr><tr><th scope="row">포함 중 LG</th><td class="n">2,371</td><td class="n">2,406</td><td class="n strong">+35</td></tr></tbody></table></div></section>
+
+<section>
+<h2>검색어별 비교</h2>
+<div class="legend"><span><i style="background:var(--v2)"></i>1,000개 상한(v2)</span><span><i style="background:var(--v3)"></i>2,000개 상한(v3)</span><span><i style="background:none;border-left:2px solid var(--disp);width:0;height:12px"></i>사이트 표시 전체 수(v3)</span><span>점선: 1,000, 2,000 눈금 (막대 끝 2,500)</span></div>
+<div class="tablebox"><table>
+<thead><tr><th>검색어 / 리테일러</th><th>받은 카드</th><th>최종 모수 v2 → v3</th><th>포함 중 LG</th></tr></thead>
+<tbody><tr class="grp"><th colspan="4"><b>끝까지 받음</b> <span>8개 검색어</span></th></tr><tr><td class="term"><div class="kw"><bdi dir="rtl">ثلاجات التوأم 1 باب</bdi> <span class="ko">(1도어 트윈 냉장고)</span></div><div class="ret">Cairo Sales 이집트</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:45.88%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:45.88%" title="사이트 표시 1147"></span></div><div class="barnote">카드 1,000 → 1,147 · 사이트 표시 1147</div></td>
+<td class="n strong">160 → 184 <span class="d up">+24</span></td>
+<td class="n">37 → 50 <span class="d up">+13</span></td></tr><tr><td class="term"><div class="kw"><bdi dir="rtl">غسالات ملابس باب أمامي</bdi> <span class="ko">(앞문(드럼) 세탁기)</span></div><div class="ret">Cairo Sales 이집트</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:55.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:55.00%" title="사이트 표시 1375"></span></div><div class="barnote">카드 1,000 → 1,375 · 사이트 표시 1375</div></td>
+<td class="n strong">1 → 3 <span class="d up">+2</span></td>
+<td class="n">0 → 2 <span class="d up">+2</span></td></tr><tr><td class="term"><div class="kw"><bdi>lednice</bdi> <span class="ko">(냉장고)</span></div><div class="ret">DATART 체코</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:47.92%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:47.92%" title="사이트 표시 1 198"></span></div><div class="barnote">카드 1,000 → 1,198 · 사이트 표시 1 198</div></td>
+<td class="n strong">322 → 323 <span class="d up">+1</span></td>
+<td class="n">45 → 45 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>lednice</bdi> <span class="ko">(냉장고)</span></div><div class="ret">ALZA 체코</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:49.76%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:49.76%" title="사이트 표시 1 244"></span></div><div class="barnote">카드 1,000 → 1,244 · 사이트 표시 1 244</div></td>
+<td class="n strong">257 → 257 <span class="d zero">0</span></td>
+<td class="n">18 → 17 <span class="d down">-1</span></td></tr><tr><td class="term"><div class="kw"><bdi>Lavadora carga superior</bdi> <span class="ko">(통돌이 세탁기)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:46.72%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:46.40%" title="사이트 표시 1160"></span></div><div class="barnote">카드 1,000 → 1,168 · 사이트 표시 1160</div></td>
+<td class="n strong">28 → 29 <span class="d up">+1</span></td>
+<td class="n">14 → 14 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>Secadora</bdi> <span class="ko">(건조기)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:63.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:62.36%" title="사이트 표시 1559"></span></div><div class="barnote">카드 1,000 → 1,575 · 사이트 표시 1559</div></td>
+<td class="n strong">0 → 0 <span class="d zero">0</span></td>
+<td class="n">0 → 0 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>lodówka</bdi> <span class="ko">(냉장고)</span></div><div class="ret">Media Expert 폴란드</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:42.08%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:42.08%" title="사이트 표시 1052"></span></div><div class="barnote">카드 1,000 → 1,052 · 사이트 표시 1052</div></td>
+<td class="n strong">315 → 319 <span class="d up">+4</span></td>
+<td class="n">49 → 53 <span class="d up">+4</span></td></tr><tr><td class="term"><div class="kw"><bdi>lodówka</bdi> <span class="ko">(냉장고)</span></div><div class="ret">RTV Euro AGD 폴란드</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:41.80%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:41.80%" title="사이트 표시 1045"></span></div><div class="barnote">카드 1,000 → 1,045 · 사이트 표시 1045</div></td>
+<td class="n strong">216 → 213 <span class="d down">-3</span></td>
+<td class="n">41 → 41 <span class="d zero">0</span></td></tr><tr class="grp"><th colspan="4"><b>2,000개에도 걸림</b> <span>4개 검색어</span></th></tr><tr><td class="term"><div class="kw"><bdi>Refrigeradora</bdi> <span class="ko">(냉장고)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:80.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:100.00%" title="사이트 표시 5591"></span></div><div class="barnote">카드 1,000 → 2,000 · 사이트 표시 5591 (그림 밖)</div></td>
+<td class="n strong">65 → 65 <span class="d zero">0</span></td>
+<td class="n">22 → 16 <span class="d down">-6</span></td></tr><tr><td class="term"><div class="kw"><bdi>Refrigeradora top freezer</bdi> <span class="ko">(냉동실 위 냉장고)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:80.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:97.56%" title="사이트 표시 2439"></span></div><div class="barnote">카드 1,000 → 2,000 · 사이트 표시 2439</div></td>
+<td class="n strong">0 → 0 <span class="d zero">0</span></td>
+<td class="n">0 → 0 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>Refrigeradora Top Mount</bdi> <span class="ko">(냉동실 위 냉장고)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:80.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:97.56%" title="사이트 표시 2439"></span></div><div class="barnote">카드 1,000 → 2,000 · 사이트 표시 2439</div></td>
+<td class="n strong">0 → 2 <span class="d up">+2</span></td>
+<td class="n">0 → 0 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>Lavadora</bdi> <span class="ko">(세탁기)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:80.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:100.00%" title="사이트 표시 3256"></span></div><div class="barnote">카드 1,000 → 2,000 · 사이트 표시 3256 (그림 밖)</div></td>
+<td class="n strong">24 → 26 <span class="d up">+2</span></td>
+<td class="n">3 → 5 <span class="d up">+2</span></td></tr><tr class="grp"><th colspan="4"><b>사이트가 1,000개 근처에서 끝남</b> <span>7개 검색어</span></th></tr><tr><td class="term"><div class="kw"><bdi>frigorífico</bdi> <span class="ko">(냉장고)</span></div><div class="ret">Worten 포르투갈</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.32%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000+"></span></div><div class="barnote">카드 1,000 → 1,008 · 사이트 표시 1000+</div></td>
+<td class="n strong">99 → 114 <span class="d up">+15</span></td>
+<td class="n">29 → 32 <span class="d up">+3</span></td></tr><tr><td class="term"><div class="kw"><bdi>frigorifico americano</bdi> <span class="ko">(양문형 냉장고)</span></div><div class="ret">Worten 포르투갈</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.24%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000+"></span></div><div class="barnote">카드 1,000 → 1,006 · 사이트 표시 1000+</div></td>
+<td class="n strong">37 → 67 <span class="d up">+30</span></td>
+<td class="n">16 → 28 <span class="d up">+12</span></td></tr><tr><td class="term"><div class="kw"><bdi>máquina de lavar</bdi> <span class="ko">(세탁기)</span></div><div class="ret">Worten 포르투갈</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.24%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000+"></span></div><div class="barnote">카드 1,000 → 1,006 · 사이트 표시 1000+</div></td>
+<td class="n strong">41 → 43 <span class="d up">+2</span></td>
+<td class="n">18 → 12 <span class="d down">-6</span></td></tr><tr><td class="term"><div class="kw"><bdi>máquina de lavar e secar</bdi> <span class="ko">(세탁건조기)</span></div><div class="ret">Worten 포르투갈</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.28%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000+"></span></div><div class="barnote">카드 1,000 → 1,007 · 사이트 표시 1000+</div></td>
+<td class="n strong">11 → 21 <span class="d up">+10</span></td>
+<td class="n">4 → 14 <span class="d up">+10</span></td></tr><tr><td class="term"><div class="kw"><bdi>Refrigeradora Side by Side</bdi> <span class="ko">(양문형 냉장고)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.32%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000"></span></div><div class="barnote">카드 1,000 → 1,008 · 사이트 표시 1000</div></td>
+<td class="n strong">7 → 5 <span class="d down">-2</span></td>
+<td class="n">2 → 1 <span class="d down">-1</span></td></tr><tr><td class="term"><div class="kw"><bdi>Refrigeradora Side by Side</bdi> <span class="ko">(양문형 냉장고)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.32%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000"></span></div><div class="barnote">카드 1,000 → 1,008 · 사이트 표시 1000</div></td>
+<td class="n strong">0 → 0 <span class="d zero">0</span></td>
+<td class="n">0 → 0 <span class="d zero">0</span></td></tr><tr><td class="term"><div class="kw"><bdi>Secadora Con Bomba de calor</bdi> <span class="ko">(히트펌프 건조기)</span></div><div class="ret">Falabella 페루</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:40.04%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:40.00%" title="사이트 표시 1000"></span></div><div class="barnote">카드 1,000 → 1,001 · 사이트 표시 1000</div></td>
+<td class="n strong">0 → 0 <span class="d zero">0</span></td>
+<td class="n">0 → 0 <span class="d zero">0</span></td></tr><tr class="grp"><th colspan="4"><b>수동 수집(Media Expert 건조기)</b> <span>1개 검색어</span></th></tr><tr><td class="term"><div class="kw"><bdi>suszarka</bdi> <span class="ko">(건조기)</span></div><div class="ret">Media Expert 폴란드</div></td>
+<td class="barcell"><div class="bar"><span class="seg v3" style="width:80.00%"></span><span class="seg v2" style="width:40.00%"></span><span class="mk cap" style="left:40%"></span><span class="mk cap" style="left:80%"></span><span class="mk disp" style="left:90.76%" title="사이트 표시 2269"></span></div><div class="barnote">읽은 칸 1,000 → 2,000 (대상 브랜드 카드 166 → 179장)</div></td>
+<td class="n strong">60 → 65 <span class="d up">+5</span></td>
+<td class="n">3 → 3 <span class="d zero">0</span></td></tr></tbody></table></div>
+</section>
+
+
+</div>
