@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -280,7 +281,9 @@ def main(argv):
     if past:
         raise ConfigError(f"지난 회차 관찰값이 {len(past)}곳 있어 공유본을 만들지 않습니다: " + "; ".join(past[:5]))
     output = final / share_name(spec, args.version, args.summary, len(rows), args.date, args.format)
-    if args.version > 1 and not list(final.glob(f"PDP모수_공유용_v{args.version - 1}_*")):
+    previous = f"PDP모수_공유용_v{args.version - 1}_"
+    # 파일 이름의 한글이 풀어쓰기(NFD)로 저장된 경우가 있어(11-29: v2 파일) 모아쓰기(NFC)로 맞춰 비교한다
+    if args.version > 1 and not any(unicodedata.normalize("NFC", path.name).startswith(previous) for path in final.iterdir()):
         raise ConfigError(f"앞 판(v{args.version - 1}) 공유본이 final에 없습니다")
     if outputs_ready([output] if args.version > 1 else [output, final / VERIFY_NAME, final / READ_NAME], args.force):
         logger.info("출력이 이미 있어 건너뜁니다(다시 하려면 --force)")

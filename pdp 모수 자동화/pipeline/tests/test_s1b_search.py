@@ -328,8 +328,8 @@ class Collect(unittest.TestCase):
         self.assertEqual(s1b.judge_outcome(outcome, LIMIT)[0], "끝 도달")
 
     def test_cap_trims_to_limit(self):
-        outcome = self.run_pages([page_record([card(index) for index in range(start, start + 300)]) for start in range(0, 1500, 300)])
-        self.assertEqual((outcome["stop"], len(outcome["cards"]), len(self.calls)), ("limit", LIMIT, 4))
+        outcome = self.run_pages([page_record([card(index) for index in range(start, start + 300)]) for start in range(0, LIMIT + 500, 300)])
+        self.assertEqual((outcome["stop"], len(outcome["cards"]), len(self.calls)), ("limit", LIMIT, -(-LIMIT // 300)))
         self.assertEqual(s1b.judge_outcome(outcome, LIMIT)[0], "상한 적용")
 
     def test_load_more_page_repeating_front_is_cut(self):

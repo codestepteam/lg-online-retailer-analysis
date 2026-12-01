@@ -415,7 +415,7 @@ def judge_outcome(outcome, limit):
     if stop == "zero":
         return "원문 0건", "사이트 0건 표시 확인"
     if stop == "limit":
-        return "상한 적용", f"상위 {limit:,}개 저장: D056에 따른 정상 상한 적용"
+        return "상한 적용", f"상위 {limit:,}개 저장: 정해진 상한(card_limit) 적용" + ("(D056)" if limit == 1000 else "")
     if total is None and "+" in display:
         return "끝 도달", "표시 전체 수가 정확한 숫자가 아니어서 대조하지 않음"
     if total == saved:
@@ -517,9 +517,9 @@ def render_collection_preview(month, planned, manual, settings, pricing, sample,
     methods = "; ".join(f"{name} = {json.dumps(mode, ensure_ascii=False)}" for name, mode in collection["methods"].items())
     row_text = ",".join(sorted(rows, key=int)) if rows else ""
     purpose = ("곳마다 검색어 1개·앞 2페이지만 받아, 고친 시작 주소·카드 규칙·페이지 넘김이 실제로 되는지 10월과 비교한다" if sample
-               else f"{key}의 엑셀행번호 {row_text} 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056). 후보 파일에서 이 행만 바꾼다(D177)" if rows
-               else f"{key}의 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056). 후보 파일에서 이 곳 행만 바꾼다" if key
-               else "OSM에 없는 12곳의 검색 결과 카드를 검색어별 상위 1,000개까지 모아 11월 후보로 쓴다(D056)")
+               else f"{key}의 엑셀행번호 {row_text} 검색 결과 카드를 검색어별 상위 {settings['card_limit']:,}개까지 모아 {month} 후보로 쓴다. 후보 파일에서 이 행만 바꾼다(D177)" if rows
+               else f"{key}의 검색 결과 카드를 검색어별 상위 {settings['card_limit']:,}개까지 모아 {month} 후보로 쓴다. 후보 파일에서 이 곳 행만 바꾼다" if key
+               else f"OSM에 없는 12곳의 검색 결과 카드를 검색어별 상위 {settings['card_limit']:,}개까지 모아 {month} 후보로 쓴다")
     sends = [("주소(url)", "검색어별 검색 결과 주소. 아래 표에 곳별 첫 주소 예시"), ("지역(geolocation)", "리테일러 국가 코드"), ("방식", methods), ("인증", "`.env`의 Zyte 키를 인증 머리글로만 보냄. 파일·로그에는 안 남김")]
     scale = (f"예상 {len(expanded):,}요청(HTML {http:,}, 브라우저 {browser:,}). 요청 수는 10월 페이지 수 기준 예상이며 실제는 달라질 수 있음. 페이지마다 최대 {collection['retries']}회 재시도. 공개 단가로 약 ${low:.2f} ~ ${high:.2f}. 묶음은 사이트별로 정해져 모름. "
              "확장 지역·브라우저 동작의 추가 금액은 공개 문서에 없어 이 금액은 최소치. 성공 응답만 과금")
@@ -699,6 +699,7 @@ def main(argv):
     parser.add_argument("--probe", action="store_true", help="WP1-1 방식 실험(12곳 × 3방식)")
     parser.add_argument("--sample", action="store_true", help="곳마다 검색어 1개 × 앞 2페이지 시험 수집(후보 파일은 만들지 않음)")
     parser.add_argument("--retailer", help="본 수집을 한 곳만 한다. '국가|리테일러'(예: 'Netherlands|MEDIAMARKT') 또는 한 곳으로 정해지는 리테일러 이름. 결과는 후보 파일의 그 곳 행만 바꾼다")
+    parser.add_argument("--pages-log", help="쪽 기록(이어받기) 파일 이름. 주면 기존 search_pages.jsonl의 쪽을 다시 쓰지 않고 이 파일에 새로 받는다(11-29 2,000개 상한 재수집: 11-23 쪽과 섞지 않으려고 1쪽부터 새로 받음)")
     parser.add_argument("--rows", help="--retailer와 함께, 그 곳 검색어 중 이 엑셀행번호만 받고 후보 파일에서도 이 행만 바꾼다(쉼표로 구분, 예: 379,380)")
     args = parser.parse_args(argv)
     if args.probe and args.sample:
@@ -734,7 +735,7 @@ def main(argv):
         validate_existing_cards(outputs[0], settings)
         logger.info("이미 있어 건너뜁니다: %s", ", ".join(map(str, outputs)))
         return 0
-    log = ResumeLog(run.sub("logs") / (SAMPLE_PAGES_NAME if args.sample else PAGES_NAME), "page_key")
+    log = ResumeLog(run.sub("logs") / (SAMPLE_PAGES_NAME if args.sample else args.pages_log or PAGES_NAME), "page_key")
     outcomes = run_collection(planned, settings, log, read_secret("ZYTE_API_KEY"), logger, settings["collection"]["sample_pages"] if args.sample else None)
     if args.sample:
         report = render_sample(outcomes, settings)

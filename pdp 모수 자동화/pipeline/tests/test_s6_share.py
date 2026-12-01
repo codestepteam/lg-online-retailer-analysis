@@ -363,6 +363,16 @@ class Xlsx(unittest.TestCase):
         read = (final / s6.READ_NAME).read_text(encoding="utf-8")
         self.assertEqual((read.count("## v1 ("), read.count("## v2 (")), (1, 1))  # 같은 판을 다시 만들어도 절은 하나
 
+    def test_version_two_finds_first_version_with_decomposed_name(self):
+        """앞 판 파일 이름의 한글이 풀어쓰기(NFD)로 저장돼 있어도 찾는다(11-29: v2 파일이 NFD여서 v3를 못 만들었음)."""
+        import unicodedata
+        final = self.run_s6()
+        first = final / s6.share_name(SPEC, 1, "첫", 2, "20261130", "xlsx")
+        first.rename(final / unicodedata.normalize("NFD", first.name))
+        run = common.RunPaths("2026-11", self.folder)
+        with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
+            self.assertEqual(s6.main(["--month", "2026-11", "--summary", "둘", "--date", "20261201", "--version", "2"]), 0)
+
     def test_version_two_needs_first_version(self):
         run = common.RunPaths("2026-11", self.folder).create()
         (run.sub("config") / "output.json").write_text((RUN.sub("config") / "output.json").read_text(encoding="utf-8"), encoding="utf-8")
