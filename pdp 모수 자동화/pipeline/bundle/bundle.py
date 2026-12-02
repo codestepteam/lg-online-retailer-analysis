@@ -8,6 +8,7 @@
 parent가 있는 곁가지 단계는 대상·통과를 세지 않는다(그 갈래로 들어간 행을 행 파일만으로 알 수 없다).
 
 python bundle.py check <묶음 폴더>  : 스키마·참조·checks 대조를 모두 검사한다(jsonschema 필요).
+python bundle.py mermaid [flow.json] : 단계 정의를 Mermaid flowchart 글로 출력한다(문서용).
 """
 import csv
 import hashlib
@@ -225,9 +226,64 @@ def check_bundle(bundle_dir):
     return problems
 
 
+SHAPES = {"terminal": ('(["', '"])'), "process": ('["', '"]'), "decision": ('{"', '"}'), "data": ('[/"', '"/]'), "manual": ('[/"', '"\\]')}
+ANSWER = {"yes": "예", "no": "아니오"}
+
+
+def mermaid(flow):
+    """flow.json → Mermaid flowchart 글(문서용). 본선 단계는 seq 순으로 흐름이 겹치는 다음 본선 단계로 잇고, 갈래(branches)·곁가지(parent)·제외 상자(exclusion)를 그린다."""
+    steps = sorted(flow["steps"], key=lambda step: step["seq"])
+    by_id = {step["id"]: step for step in steps}
+    main = [step for step in steps if not step.get("parent")]
+    node = lambda step_id: step_id + "_" if step_id == "end" else step_id  # 'end'는 Mermaid 예약어
+    text = lambda value: value.replace('"', "#quot;")
+
+    def next_main(step):
+        base = by_id[step["parent"]] if step.get("parent") else step
+        return next((item["id"] for item in main if item["seq"] > base["seq"] and set(item["flows"]) & set(base["flows"])), None)
+
+    def target(step, value):
+        if value == "next":
+            return node(next_main(step))
+        if value == "exclude":
+            return by_id[step["parent"]]["exclusion"]["id"]
+        return node(value)
+
+    lines = ["flowchart TD"]
+    for stage in flow["stages"]:
+        lines.append(f'  subgraph {stage["id"]}["{text(stage["name"])}"]')
+        for step in steps:
+            if step["stage"] == stage["id"]:
+                left, right = SHAPES[step["kind"]]
+                lines.append(f"    {node(step['id'])}{left}{text(step['name'])}{right}")
+        lines.append("  end")
+    for step in steps:
+        if step.get("exclusion"):
+            lines.append(f'  {step["exclusion"]["id"]}[("{text(step["exclusion"]["name"])}")]')
+    for step in steps:
+        branches = step.get("branches")
+        if step.get("parent") and not by_id[step["parent"]].get("branches"):
+            lines.append(f"  {node(step['parent'])} -. 곁가지 .-> {node(step['id'])}")
+        if branches:
+            for answer, value in branches.items():
+                lines.append(f"  {node(step['id'])} -- {ANSWER[answer]} --> {target(step, value)}")
+            continue
+        if step.get("exclusion"):
+            lines.append(f"  {node(step['id'])} -- {ANSWER[step['exclude_when']]} --> {step['exclusion']['id']}")
+        following = next_main(step)
+        if following:
+            label = f" -- {ANSWER['no' if step['exclude_when'] == 'yes' else 'yes']} -->" if step.get("exclusion") else " -->"
+            lines.append(f"  {node(step['id'])}{label} {node(following)}")
+    return "\n".join(lines) + "\n"
+
+
 def main(argv):
+    if len(argv) in (1, 2) and argv[0] == "mermaid":
+        flow = json.loads(Path(argv[1] if len(argv) == 2 else HERE / "flow.json").read_text(encoding="utf-8"))
+        sys.stdout.write(mermaid(flow))
+        return 0
     if len(argv) != 2 or argv[0] != "check":
-        print("사용법: python bundle.py check <묶음 폴더>")
+        print("사용법: python bundle.py check <묶음 폴더> | python bundle.py mermaid [flow.json]")
         return 2
     problems = check_bundle(argv[1])
     for problem in problems:

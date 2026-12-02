@@ -2,7 +2,7 @@
 
 `lg-online-retailer-analysis`가 월마다 내보내고 `lg-pipeline` 대시보드 "PDP 모수 흐름" 화면이 받아 그리기만 하는 묶음이다. 묶음에는 단계·규칙·행만 넣는다. 화면 숫자는 화면이 `rows.csv`에서 센다. 묶음 안 숫자는 대조용(`checks.json`)이고, 예외는 행이 LG BigQuery에만 있는 OSM 조회 단계 숫자(`osm.json`)다. 그림은 넣지 않는다(화면이 `flow.json`으로 자동 배치). 규칙·단계 정의는 Git 파일로 관리하고 DB에는 행만 넣는다(2026-12-02 사용자 결정).
 
-형식 버전 1(2026-12-02, 0단계: 형식 확정). 판정 코드는 아직 `excluded_at` 등을 남기지 않아, 11월 예시 묶음은 `tools/derive_v2_bundle.py`(임시)가 내부판에서 바꿔 만든다.
+형식 버전 1(2026-12-02, 0단계: 형식 확정). 처음 만든 11월 예시 묶음은 판정 코드가 `excluded_at` 등을 남기기 전이라 `tools/derive_v2_bundle.py`(임시)가 내부판에서 추정해 만들었다. 2026-12-02부터 판정 코드가 이 열들을 직접 남기고, 묶음은 `python run.py bundle`(`bundle_export.py`)로 만든다.
 
 2026-12-02 판정 코드를 `flow.json` 순서대로 실행하게 바꾸며 S2 단계를 코드 검사 순서에 맞게 나눴다(판정 결과는 한 행도 바뀌지 않음). `d_brand` 뒤에 `d_dishwasher`(식기세척기 조사 국가, 예전 `d_category`의 첫 검사)와 `d_retailer_code`(Electroplanet 상품명 약어·RTV 주소 분류, ②제품군 또는 ③리리부로 뺌. 예전에는 `d_category`·`d_keyword`에 나눠 적혀 있었지만 코드는 제품군 검사 중간에 돈다)를 넣었고, 뒤 단계의 `seq`는 2씩 밀렸다. `d_brand`·`d_retailer_code`·`d_category`·`d_keyword`·`d_page`는 `checks`로 하위 검사 순서를 적는다.
 
@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `manifest.json` | 달, 공유본 버전·파일, 원본 내부판(이름·sha256·행 수), `analysis_commit`, 판정 코드 파일별 sha256(`code_fingerprint`), 회차 config 파일별 sha256(`config_fingerprint`), 추가 열의 출처(`row_columns_source`), 묶음 파일별 sha256·행 수, 생성 시각 | `schema/manifest.schema.json` |
 | `flow.json` | 단계 정의. 이 폴더의 `flow.json`이 정본이고 묶음에는 그 복사본이 들어간다 | `schema/flow.schema.json` |
-| `rules.json` | 그달 규칙 값(브랜드·제품군·키워드·페이지·판매자·중복·검색·OSM 조회 설정·손 보정 M1~). 단계의 `rules`가 JSON 포인터로 가리킨다 | `schema/rules.schema.json` |
+| `rules.json` | 그달 규칙 값(브랜드·제품군·키워드·페이지·판매자·중복·검색·OSM 조회 설정·수동 보정 M1~, `bundle/rules_export.py`가 회차 config에서 만든다). 단계의 `rules`가 JSON 포인터로 가리킨다 | `schema/rules.schema.json` |
 | `rows.csv` | 모수 내부판 전체 행(28열) + 추가 6열(아래). EY 공유본 형식은 그대로 둔다 | `schema/rows.schema.json`(한 행) |
 | `terms.csv` | 그달 검색어(제외한 검색어는 `excluded=true`) | `schema/terms.schema.json`(한 행) |
 | `osm.json` | 기준일 선정 기준(`selection`: 조회 기간, 백분위, 최소 비율, 최소 수집일, 출처 표, 동일 URL에서 남기는 순서), 리테일러별 요청·선정 기준일(`retailers`), OSM 조회 단계 행 수(`counts`) | `schema/osm.schema.json` |
@@ -64,14 +64,134 @@
 | 제외 확정·최종 모수 | `excluded_at`이 빈 값이 아닌 행 / 빈 행 |
 | OSM 조회 단계 | `osm.json` counts: 조회 = `query_rows`, 동일 URL 제외 = `same_url_excluded`, 첫 화면 대상 = 조회 − 동일 URL, 첫 화면 제외 = `home_excluded` |
 
+## 단계 그림
+
+`python bundle/bundle.py mermaid`의 출력이다(문서용. 대시보드는 이 글을 쓰지 않고 `flow.json`으로 직접 배치한다). `flow.json`을 바꾸면 다시 뽑아 넣는다(`tests/test_bundle.py`가 같은지 본다).
+
+```mermaid
+flowchart TD
+  subgraph s0["기본 설정"]
+    start(["시작"])
+    config["기본 설정 로드"]
+  end
+  subgraph s1["후보 수집"]
+    d_osm{"OSM 보유 여부"}
+    osm_base_date["기준일 선정"]
+    osm_query["OSM 조회"]
+    d_osm_same_url{"동일 URL 여부"}
+    d_osm_home{"첫 화면 주소 여부"}
+    osm_candidates[/"OSM 후보"/]
+    search_collect["검색 결과 수집"]
+    merge["후보 병합"]
+  end
+  subgraph s2["1차 필터(페이지 미접속)"]
+    d_brand{"대상 브랜드 여부"}
+    d_dishwasher{"식기세척기 조사 국가 여부"}
+    d_retailer_code{"리테일러 분류 표기 여부"}
+    d_category{"조사 제품군 여부"}
+    d_bundle_category{"묶음 상품 여부"}
+    d_keyword{"리리부 키워드 여부"}
+    d_bundle_part{"본 제품+부품 묶음 여부"}
+  end
+  subgraph s34["페이지 수집·판매자 판정"]
+    page_fetch["페이지 수집"]
+    seller_judge["판매자 판정"]
+  end
+  subgraph s5["최종 판정"]
+    d_page{"페이지 존재 여부"}
+    d_accessory{"액세서리 분류 여부"}
+    d_category_path{"페이지 분류 제품군 여부"}
+    d_seller_known{"판매자 확인 여부"}
+    d_seller_rule{"예외 규칙 해당 여부"}
+    p_check_needed["확인 필요 표시"]
+    d_seller_excluded{"제외 판매자 여부"}
+    d_ey_exception{"EY 예외 판매자 여부"}
+    d_soldout{"품절·판매중단 여부"}
+    d_duplicate{"동일 상품 여부"}
+  end
+  subgraph fix["수동 보정"]
+    manual_fix[/"수동 보정"\]
+  end
+  subgraph done["최종 모수"]
+    final["최종 모수 확정"]
+    end_(["종료"])
+  end
+  x_osm_same_url[("동일 URL 중복 제외")]
+  x_osm_home[("첫 화면 주소 제외")]
+  x_brand[("①브랜드 제외")]
+  x_dishwasher[("②제품군(식기세척기) 제외")]
+  x_retailer_code[("②제품군·③리리부(리테일러 분류) 제외")]
+  x_category[("②제품군 제외")]
+  x_keyword[("③리리부 제외")]
+  x_page[("④페이지없음·영구품절")]
+  x_accessory[("③리리부(부품) 제외")]
+  x_category_path[("②제품군(페이지 분류) 제외")]
+  x_unknown_seller[("④영구품절·페이지없음")]
+  x_seller[("③리리부(판매자) 제외")]
+  x_soldout[("④품절·판매중단 제외")]
+  x_duplicate[("④중복 제외")]
+  start --> config
+  config --> d_osm
+  d_osm -- 예 --> osm_base_date
+  d_osm -- 아니오 --> search_collect
+  osm_base_date --> osm_query
+  osm_query --> d_osm_same_url
+  d_osm_same_url -- 예 --> x_osm_same_url
+  d_osm_same_url -- 아니오 --> d_osm_home
+  d_osm_home -- 예 --> x_osm_home
+  d_osm_home -- 아니오 --> osm_candidates
+  osm_candidates --> merge
+  search_collect --> merge
+  merge --> d_brand
+  d_brand -- 아니오 --> x_brand
+  d_brand -- 예 --> d_dishwasher
+  d_dishwasher -- 아니오 --> x_dishwasher
+  d_dishwasher -- 예 --> d_retailer_code
+  d_retailer_code -- 예 --> x_retailer_code
+  d_retailer_code -- 아니오 --> d_category
+  d_category -- 아니오 --> x_category
+  d_category -- 예 --> d_keyword
+  d_category -. 곁가지 .-> d_bundle_category
+  d_bundle_category --> d_keyword
+  d_keyword -- 예 --> x_keyword
+  d_keyword -- 아니오 --> page_fetch
+  d_keyword -. 곁가지 .-> d_bundle_part
+  d_bundle_part --> page_fetch
+  page_fetch --> seller_judge
+  seller_judge --> d_page
+  d_page -- 아니오 --> x_page
+  d_page -- 예 --> d_accessory
+  d_accessory -- 예 --> x_accessory
+  d_accessory -- 아니오 --> d_category_path
+  d_category_path -- 아니오 --> x_category_path
+  d_category_path -- 예 --> d_seller_known
+  d_seller_known -- 예 --> d_seller_excluded
+  d_seller_known -- 아니오 --> d_seller_rule
+  d_seller_rule -- 예 --> x_unknown_seller
+  d_seller_rule -- 아니오 --> p_check_needed
+  p_check_needed --> d_seller_excluded
+  d_seller_excluded -- 예 --> d_ey_exception
+  d_seller_excluded -- 아니오 --> d_soldout
+  d_ey_exception -- 예 --> d_soldout
+  d_ey_exception -- 아니오 --> x_seller
+  d_soldout -- 예 --> x_soldout
+  d_soldout -- 아니오 --> d_duplicate
+  d_duplicate -- 예 --> x_duplicate
+  d_duplicate -- 아니오 --> manual_fix
+  manual_fix --> final
+  final --> end_
+```
+
 ## 도구
 
 | 명령(`pipeline/` 폴더에서) | 하는 일 |
 | --- | --- |
+| `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 --out <폴더> [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 1로 끝난다. 로컬 폴더에만 쓴다(업로드 없음) |
+| `python bundle/bundle.py mermaid [flow.json]` | 단계 정의 → Mermaid flowchart 글(위 그림) |
 | `uv run --with jsonschema==4.23.0 python bundle/bundle.py check <묶음 폴더>` | 스키마, 단계 앞뒤 관계, `rules` 참조, 행 값과 단계 정의, manifest sha256·행 수, `checks.json`·OSM 숫자 대조 |
 | `python bundle/tools/derive_v2_bundle.py …` | 임시(A2 이후 삭제): 내부판 → 묶음. `excluded_at`은 `lg-pipeline` `dashboard/shared/pdp-candidate-flow.ts` `classifyExclusion`과 같은 규칙 |
 | `python bundle/tools/compare_screen.py <묶음 폴더>` | 임시(A2 이후 삭제): 위 식으로 센 숫자와 `lg-pipeline` 개발 대시보드 API 숫자 비교(읽기 전용) |
-| `python -m unittest tests.test_bundle` | 단계 정의·식·변환 규칙 테스트 |
+| `python -m unittest tests.test_bundle tests.test_flow_steps` | 단계 정의·식·변환 규칙·그림, 판정 순서·단계 열·수동 보정 테스트 |
 
 ## 판정 코드가 남기는 곳(2026-12-02부터)
 

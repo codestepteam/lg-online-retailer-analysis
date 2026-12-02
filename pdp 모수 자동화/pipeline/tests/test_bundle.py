@@ -41,6 +41,19 @@ class FlowDefinition(unittest.TestCase):
         self.assertTrue({name for name, _ in derive.KEPT_MARKERS} <= ids)
 
 
+class Mermaid(unittest.TestCase):
+    def test_readme_chart_is_generated_from_flow(self):
+        readme = (Path(bundle.__file__).parent / "README.md").read_text(encoding="utf-8")
+        self.assertIn("```mermaid\n" + bundle.mermaid(FLOW) + "```", readme)
+
+    def test_every_step_is_drawn_and_reserved_word_is_renamed(self):
+        chart = bundle.mermaid(FLOW)
+        for step in FLOW["steps"]:
+            self.assertIn(f"{step['id'] if step['id'] != 'end' else 'end_'}", chart)
+        self.assertIn("final --> end_", chart)
+        self.assertIn("d_seller_rule -- 예 --> x_unknown_seller", chart)
+
+
 class Counting(unittest.TestCase):
     def test_formula(self):
         rows = [row(excluded_at="d_brand"), row(flow="osm", excluded_at="d_keyword"), row(flow="osm", excluded_at="d_seller_known"),
