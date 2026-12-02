@@ -1,0 +1,185 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "PDP 모수 대조값 checks.json(표시용 아님)",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version",
+  "rows_sha256",
+  "rows",
+  "included",
+  "excluded",
+  "check_needed",
+  "excluded_by_step",
+  "kept_by_step",
+  "corrected_by",
+  "by_stage_label"
+ ],
+ "properties": {
+  "schema_version": {
+   "const": 1
+  },
+  "rows_sha256": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{64}$"
+  },
+  "rows": {
+   "type": "object",
+   "required": [
+    "all",
+    "osm",
+    "search"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "all": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "osm": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "search": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "included": {
+   "type": "object",
+   "required": [
+    "all",
+    "osm",
+    "search"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "all": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "osm": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "search": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "excluded": {
+   "type": "object",
+   "required": [
+    "all",
+    "osm",
+    "search"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "all": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "osm": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "search": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "check_needed": {
+   "type": "object",
+   "required": [
+    "all",
+    "osm",
+    "search"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "all": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "osm": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "search": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "excluded_by_step": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "all",
+     "osm",
+     "search"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "all": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "osm": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "search": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   }
+  },
+  "kept_by_step": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "all",
+     "osm",
+     "search"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "all": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "osm": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "search": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   }
+  },
+  "corrected_by": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  },
+  "by_stage_label": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer",
+    "minimum": 0
+   }
+  }
+ }
+}

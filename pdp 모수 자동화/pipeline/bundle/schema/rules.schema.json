@@ -1,0 +1,125 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "PDP 모수 그달 규칙 값 rules.json",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "month",
+  "source",
+  "targets",
+  "brands",
+  "categories",
+  "keywords",
+  "pages",
+  "sellers",
+  "dedupe",
+  "search",
+  "osm",
+  "manual_corrections"
+ ],
+ "properties": {
+  "schema_version": {
+   "const": 1
+  },
+  "month": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}$"
+  },
+  "source": {
+   "type": "object",
+   "required": [
+    "analysis_commit",
+    "config_files"
+   ]
+  },
+  "targets": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "country",
+     "retailer",
+     "flow"
+    ]
+   }
+  },
+  "brands": {
+   "type": "object"
+  },
+  "categories": {
+   "type": "object"
+  },
+  "keywords": {
+   "type": "object"
+  },
+  "pages": {
+   "type": "object"
+  },
+  "sellers": {
+   "type": "object"
+  },
+  "dedupe": {
+   "type": "object"
+  },
+  "search": {
+   "type": "object",
+   "not": {
+    "anyOf": [
+     {
+      "required": [
+       "terms"
+      ]
+     },
+     {
+      "required": [
+       "excluded_terms"
+      ]
+     }
+    ]
+   },
+   "description": "검색어 행은 terms.csv에 둔다"
+  },
+  "osm": {
+   "type": "object",
+   "not": {
+    "anyOf": [
+     {
+      "required": [
+       "report"
+      ]
+     },
+     {
+      "required": [
+       "selection"
+      ]
+     }
+    ]
+   },
+   "description": "기준일 선정·OSM 조회 숫자는 osm.json에 둔다"
+  },
+  "manual_corrections": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "id",
+     "title",
+     "rows"
+    ],
+    "properties": {
+     "id": {
+      "type": "string",
+      "pattern": "^M\\d+$"
+     },
+     "title": {
+      "type": "string"
+     },
+     "rows": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,164 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "PDP 모수 묶음 manifest.json",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "schema_version",
+  "month",
+  "share_version",
+  "analysis_commit",
+  "code_fingerprint",
+  "row_columns_source",
+  "files",
+  "generated_at"
+ ],
+ "properties": {
+  "schema_version": {
+   "const": 1
+  },
+  "month": {
+   "type": "string",
+   "pattern": "^\\d{4}-\\d{2}$"
+  },
+  "share_version": {
+   "type": "string",
+   "pattern": "^v\\d+$"
+  },
+  "share_file": {
+   "type": "string"
+  },
+  "source_rows_file": {
+   "type": "object",
+   "required": [
+    "name",
+    "sha256",
+    "rows"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "sha256": {
+     "type": "string",
+     "pattern": "^[0-9a-f]{64}$"
+    },
+    "rows": {
+     "type": "integer",
+     "minimum": 0
+    }
+   }
+  },
+  "analysis_commit": {
+   "type": "string",
+   "pattern": "^[0-9a-f]{7,40}$"
+  },
+  "code_fingerprint": {
+   "type": "object",
+   "minProperties": 1,
+   "additionalProperties": {
+    "type": "string",
+    "pattern": "^[0-9a-f]{64}$"
+   },
+   "description": "판정 코드 파일(pipeline/ 아래 상대경로)별 sha256"
+  },
+  "config_fingerprint": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "string",
+    "pattern": "^[0-9a-f]{64}$"
+   },
+   "description": "회차 config 파일별 sha256"
+  },
+  "row_columns_source": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "excluded_at",
+    "reason_group",
+    "kept_by",
+    "check_needed",
+    "corrected_by"
+   ],
+   "properties": {
+    "excluded_at": {
+     "enum": [
+      "judge",
+      "derived",
+      "derived_partial",
+      "unfilled"
+     ]
+    },
+    "reason_group": {
+     "enum": [
+      "judge",
+      "derived",
+      "derived_partial",
+      "unfilled"
+     ]
+    },
+    "kept_by": {
+     "enum": [
+      "judge",
+      "derived",
+      "derived_partial",
+      "unfilled"
+     ]
+    },
+    "check_needed": {
+     "enum": [
+      "judge",
+      "derived",
+      "derived_partial",
+      "unfilled"
+     ]
+    },
+    "corrected_by": {
+     "enum": [
+      "judge",
+      "derived",
+      "derived_partial",
+      "unfilled"
+     ]
+    }
+   },
+   "description": "judge: 판정 코드가 직접 남김, derived: 내부판 문구에서 바꿔 채움, derived_partial: 일부만 채움, unfilled: 비어 있음(화면은 숫자 대신 —)"
+  },
+  "files": {
+   "type": "object",
+   "required": [
+    "flow.json",
+    "rules.json",
+    "osm.json",
+    "checks.json",
+    "rows.csv",
+    "terms.csv"
+   ],
+   "additionalProperties": {
+    "type": "object",
+    "required": [
+     "sha256"
+    ],
+    "additionalProperties": false,
+    "properties": {
+     "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+     },
+     "rows": {
+      "type": "integer",
+      "minimum": 0
+     }
+    }
+   }
+  },
+  "generated_at": {
+   "type": "string",
+   "format": "date-time"
+  },
+  "generated_by": {
+   "type": "string"
+  }
+ }
+}

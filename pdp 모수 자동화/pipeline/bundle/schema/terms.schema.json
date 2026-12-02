@@ -1,0 +1,50 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "PDP 모수 검색어 terms.csv 한 행",
+ "type": "object",
+ "additionalProperties": false,
+ "required": [
+  "excel_row",
+  "country",
+  "retailer",
+  "category",
+  "english",
+  "keyword",
+  "excluded",
+  "ey_proposal",
+  "source_note"
+ ],
+ "properties": {
+  "excel_row": {
+   "type": "string",
+   "pattern": "^\\d+$"
+  },
+  "country": {
+   "type": "string"
+  },
+  "retailer": {
+   "type": "string"
+  },
+  "category": {
+   "type": "string"
+  },
+  "english": {
+   "type": "string"
+  },
+  "keyword": {
+   "type": "string"
+  },
+  "excluded": {
+   "enum": [
+    "true",
+    "false"
+   ]
+  },
+  "ey_proposal": {
+   "type": "string"
+  },
+  "source_note": {
+   "type": "string"
+  }
+ }
+}
