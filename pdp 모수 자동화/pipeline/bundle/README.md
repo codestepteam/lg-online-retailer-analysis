@@ -32,9 +32,13 @@
 | `exclude_when` | 판단 답이 `yes`/`no`일 때 빠진다 |
 | `parent`, `keeps` | 곁가지 단계의 본선 부모, 예외로 남기는 판단인지 |
 | `branches` | 갈래: `yes`/`no` → 단계 id, `next`(다음 본선 단계), `exclude`(부모의 제외 상자) |
+| `branch_labels` | 선택. 판단 갈래를 그릴 말 `{"yes": …, "no": …}`. 없으면 예/아니오로 그린다(`d_osm`: 보유/미보유). 판단 단계에만 둔다 |
 | `rules` | `rules.json#/…`, `osm.json#/…` JSON 포인터, `terms.csv` |
 | `count_source` | `rows`(행에서 셈), `osm`(`osm.json` counts의 `osm_count`), `kept`, `check_needed`, `corrected`, `none` |
 | `code` | 판정 코드 위치(참고) |
+| `refs` | 선택. 판정 근거 결정 번호(`docs/DECISIONS.md`의 `D…`). 화면에 그리지 않는다 |
+
+화면 문구(`name`, `summary`, `note`, `exclusion.name`, `checks[].name`)는 화면 패널에 그대로 나오므로 한 줄 명사구로 쓰고 결정 번호·두레이 번호·내력은 넣지 않는다(결정 번호는 `refs`). `lg-pipeline` `dashboard/src/i18n/locales/ko.json`의 `pdpFlow.node.*`·`pdpFlow.desc.*`에서 온 문구는 그대로 둔다.
 
 `exclusion`은 본선 단계에만 둔다. 곁가지(`parent`)로 빠지는 행도 `excluded_at`은 본선 부모다(예: 판매자 미확인 → 예외 규칙 해당 → 제외는 `d_seller_known`).
 
@@ -87,7 +91,7 @@ flowchart TD
   subgraph s2["1차 필터(페이지 미접속)"]
     d_brand{"대상 브랜드 여부"}
     d_dishwasher{"식기세척기 조사 국가 여부"}
-    d_retailer_code{"리테일러 분류 표기 여부"}
+    d_retailer_code{"리테일러 분류 여부"}
     d_category{"조사 제품군 여부"}
     d_bundle_category{"묶음 상품 여부"}
     d_keyword{"리리부 키워드 여부"}
@@ -132,8 +136,8 @@ flowchart TD
   x_duplicate[("④중복 제외")]
   start --> config
   config --> d_osm
-  d_osm -- 예 --> osm_base_date
-  d_osm -- 아니오 --> search_collect
+  d_osm -- 보유 --> osm_base_date
+  d_osm -- 미보유 --> search_collect
   osm_base_date --> osm_query
   osm_query --> d_osm_same_url
   d_osm_same_url -- 예 --> x_osm_same_url

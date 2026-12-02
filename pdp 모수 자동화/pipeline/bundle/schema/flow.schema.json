@@ -210,6 +210,31 @@
         }
        }
       }
+     },
+     "branch_labels": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "판단 갈래를 그릴 말. 없으면 화면이 예/아니오로 그린다(예: d_osm 보유/미보유)",
+      "properties": {
+       "yes": {
+        "type": "string",
+        "minLength": 1
+       },
+       "no": {
+        "type": "string",
+        "minLength": 1
+       }
+      }
+     },
+     "refs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "판정 근거 결정 번호(docs/DECISIONS.md). 화면에 그리지 않는다",
+      "items": {
+       "type": "string",
+       "pattern": "^D\\d{3}$"
+      }
      }
     },
     "allOf": [

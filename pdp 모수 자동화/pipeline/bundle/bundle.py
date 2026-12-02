@@ -161,6 +161,8 @@ def flow_problems(flow):
                 problems.append(f"{step['id']}: 없는 갈래 대상 {target}")
         if bool(step.get("exclusion")) != bool(step.get("exclude_when")):
             problems.append(f"{step['id']}: exclusion과 exclude_when은 함께 쓴다")
+        if step.get("branch_labels") and step["kind"] != "decision":
+            problems.append(f"{step['id']}: branch_labels는 판단 단계에만 둔다")
         if step.get("checks") and (step["kind"] != "decision" or step["count_source"] != "rows" or parent):
             problems.append(f"{step['id']}: checks는 본선 판단 단계(decision, count_source rows)에만 둔다")
     return problems
@@ -231,12 +233,13 @@ ANSWER = {"yes": "예", "no": "아니오"}
 
 
 def mermaid(flow):
-    """flow.json → Mermaid flowchart 글(문서용). 본선 단계는 seq 순으로 흐름이 겹치는 다음 본선 단계로 잇고, 갈래(branches)·곁가지(parent)·제외 상자(exclusion)를 그린다."""
+    """flow.json → Mermaid flowchart 글(문서용). 본선 단계는 seq 순으로 흐름이 겹치는 다음 본선 단계로 잇고, 갈래(branches, 말은 branch_labels 또는 예/아니오)·곁가지(parent)·제외 상자(exclusion)를 그린다."""
     steps = sorted(flow["steps"], key=lambda step: step["seq"])
     by_id = {step["id"]: step for step in steps}
     main = [step for step in steps if not step.get("parent")]
     node = lambda step_id: step_id + "_" if step_id == "end" else step_id  # 'end'는 Mermaid 예약어
     text = lambda value: value.replace('"', "#quot;")
+    say = lambda step, answer: step.get("branch_labels", {}).get(answer, ANSWER[answer])  # branch_labels가 없으면 예/아니오
 
     def next_main(step):
         base = by_id[step["parent"]] if step.get("parent") else step
@@ -266,13 +269,13 @@ def mermaid(flow):
             lines.append(f"  {node(step['parent'])} -. 곁가지 .-> {node(step['id'])}")
         if branches:
             for answer, value in branches.items():
-                lines.append(f"  {node(step['id'])} -- {ANSWER[answer]} --> {target(step, value)}")
+                lines.append(f"  {node(step['id'])} -- {say(step, answer)} --> {target(step, value)}")
             continue
         if step.get("exclusion"):
-            lines.append(f"  {node(step['id'])} -- {ANSWER[step['exclude_when']]} --> {step['exclusion']['id']}")
+            lines.append(f"  {node(step['id'])} -- {say(step, step['exclude_when'])} --> {step['exclusion']['id']}")
         following = next_main(step)
         if following:
-            label = f" -- {ANSWER['no' if step['exclude_when'] == 'yes' else 'yes']} -->" if step.get("exclusion") else " -->"
+            label = f" -- {say(step, 'no' if step['exclude_when'] == 'yes' else 'yes')} -->" if step.get("exclusion") else " -->"
             lines.append(f"  {node(step['id'])}{label} {node(following)}")
     return "\n".join(lines) + "\n"
 

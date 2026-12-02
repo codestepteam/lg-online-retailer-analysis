@@ -46,6 +46,23 @@ class Mermaid(unittest.TestCase):
         self.assertIn("final --> end_", chart)
         self.assertIn("d_seller_rule -- 예 --> x_unknown_seller", chart)
 
+    def test_branch_labels_replace_yes_no(self):
+        chart = bundle.mermaid(FLOW)
+        self.assertIn("d_osm -- 보유 --> osm_base_date", chart)
+        self.assertIn("d_osm -- 미보유 --> search_collect", chart)
+        flow = json.loads(json.dumps(FLOW))
+        next(step for step in flow["steps"] if step["id"] == "merge")["branch_labels"] = {"yes": "x"}
+        self.assertIn("merge: branch_labels는 판단 단계에만 둔다", bundle.flow_problems(flow))
+
+
+class ScreenText(unittest.TestCase):
+    def test_screen_text_has_no_decision_numbers(self):
+        """화면 패널 문구에는 결정 번호·두레이 번호·'칸'을 넣지 않는다(결정 번호는 refs)."""
+        for step in FLOW["steps"]:
+            texts = [step["name"], step["summary"], step.get("note", ""), (step.get("exclusion") or {}).get("name", "")] + [check["name"] for check in step.get("checks", [])]
+            for text in texts:
+                self.assertNotRegex(text, r"D\d{3}|#\d|칸", step["id"])
+
 
 class Counting(unittest.TestCase):
     def test_formula(self):
