@@ -4,6 +4,7 @@
 d_page(페이지 기록 → 페이지 없음·영구품절 → 규칙 없는 상태) → d_accessory → d_category_path → d_seller_known → d_seller_excluded
 → d_soldout(품절·판매중단, D108: 판매자를 먼저 본다) → d_duplicate(행 전체). 한 행은 처음 걸린 단계에서 멈춘다.
 페이지가 없거나 영구품절이면 판매자를 읽을 수 없으므로 그 상태로 바로 제외한다. 규칙 값은 retailer_rules.json의 final 절에서 읽는다.
+판정 뒤 회차 설정 manual_fixes.json의 수동 보정(manual_fix.py)을 적용한다.
 """
 import json
 import re
@@ -13,6 +14,7 @@ from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import flow_steps
+import manual_fix
 from common import REPO_ROOT, ConfigError, RunPaths, get_logger, load_config, load_output_spec, new_parser, outputs_ready, read_csv, write_csv
 from flow_steps import STEP_COLUMNS, whole_rows
 from rules import codes
@@ -415,10 +417,14 @@ def main(argv):
     if missing:
         raise ConfigError("S5 입력이 없습니다: " + ", ".join(missing))
     plan = plan_for()  # flow.json과 판정 함수가 맞지 않으면 여기서 멈춘다
-    logger.info("판정 순서(flow.json): %s", " → ".join(plan.step_ids))
+    fixes = manual_fix.load(run)
+    logger.info("판정 순서(flow.json): %s, 수동 보정 %d항목", " → ".join(plan.step_ids), len(fixes))
     columns, rows = read_csv(needed[0])
-    if tuple(columns) != spec.internal_columns:
-        raise ConfigError("step1.csv의 열이 output.json과 다릅니다")
+    if tuple(columns) == spec.internal_columns:  # 단계 열 없이 만든 예전 step1.csv: S2 제외 행의 excluded_at은 비어 있다
+        logger.warning("step1.csv에 단계 열이 없습니다. S2를 다시 돌려야 S2 제외 행의 excluded_at이 채워집니다")
+        rows = [flow_steps.blank(row) for row in rows]
+    elif tuple(columns) != spec.internal_columns + STEP_COLUMNS:
+        raise ConfigError("step1.csv의 열이 output.json(+ 단계 열)과 다릅니다")
     internal, summary, compare = final / INTERNAL_NAME.format(rows=len(rows), date=args.date), final / "summary.csv", final / "vs_prev_month.md"
     if outputs_ready([internal, summary, compare], args.force):
         logger.info("출력이 이미 있어 건너뜁니다(다시 하려면 --force)")
@@ -429,8 +435,12 @@ def main(argv):
     judge_all(rows, pages, sellers, load_config(run, "retailer_rules")["final"], plan)
     found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"))
     fill_codes(rows, osm_codes(needed[3], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
+    corrected = manual_fix.apply(rows, fixes)
+    logger.info("수동 보정 적용: %s", corrected or "없음")
+    for row in rows:
+        flow_steps.finish(row)
     write_csv(judgments / CODE_EVIDENCE_NAME, CODE_EVIDENCE_COLUMNS, code_evidence(rows, found), overwrite=True)
-    write_csv(internal, list(spec.internal_columns), rows, overwrite=args.force)
+    write_csv(internal, list(spec.internal_columns + STEP_COLUMNS), rows, overwrite=args.force)
     summary_columns, summary_rows = summarize(rows, spec.exclusion_stages)
     write_csv(summary, summary_columns, summary_rows, overwrite=args.force)
     previous_path = REPO_ROOT / load_config(run, "output")["previous_share"]

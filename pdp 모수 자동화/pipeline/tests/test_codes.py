@@ -158,6 +158,7 @@ class S5Wiring(unittest.TestCase):
             run_paths = common.RunPaths("2026-11", pathlib.Path(folder)).create()
             shutil.rmtree(run_paths.sub("config"))
             shutil.copytree(RUN.sub("config"), run_paths.sub("config"))
+            (run_paths.sub("config") / "manual_fixes.json").unlink(missing_ok=True)  # 11월 v2 행번호 보정(M1~M5)은 이 두 행 시험과 무관
             spec = common.load_output_spec(run_paths)
             judgments, candidates = run_paths.sub("judgments"), run_paths.sub("candidates")
 

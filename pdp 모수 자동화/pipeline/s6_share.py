@@ -12,6 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from common import ConfigError, RunPaths, get_logger, load_output_spec, new_parser, outputs_ready, read_csv, read_table, sha256_file, write_csv
+from flow_steps import STEP_COLUMNS  # 내부판에만 있는 단계 열. 공유본에는 넣지 않는다(to_share는 output.json 열만 옮긴다)
 
 STATUS_COLUMN, STAGE_COLUMN, REASON_COLUMN, SELLER_KIND_COLUMN = "모수 포함 여부", "제외단계", "제외사유", "판매자구분"
 INCLUDED, EXCLUDED = "포함", "제외"
@@ -275,8 +276,8 @@ def main(argv):
     spec = load_output_spec(run)
     final = run.sub("final")
     columns, rows = read_csv(latest_internal(final))
-    if tuple(columns) != spec.internal_columns:
-        raise ConfigError("내부판의 열이 output.json과 다릅니다")
+    if tuple(columns) not in (spec.internal_columns, spec.internal_columns + STEP_COLUMNS):
+        raise ConfigError("내부판의 열이 output.json(+ 단계 열)과 다릅니다")
     past = past_problems(rows, args.month, observed_since_of(run))
     if past:
         raise ConfigError(f"지난 회차 관찰값이 {len(past)}곳 있어 공유본을 만들지 않습니다: " + "; ".join(past[:5]))

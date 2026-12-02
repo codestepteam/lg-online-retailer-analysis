@@ -247,7 +247,7 @@ class Main(unittest.TestCase):
     def test_keep_numbers_from_previous_internal(self):
         """D181: 앞 판과 같은 행은 앞 판 번호, 새 행은 맨 뒤 번호를 받고 번호순으로 놓인다."""
         self.write_inputs()
-        columns = list(common.load_output_spec(self.run_paths).internal_columns)
+        columns = list(common.load_output_spec(self.run_paths).internal_columns) + list(s2.STEP_COLUMNS)
         assert s2.main(["--month", "2026-11"]) == 0
         _, first = common.read_csv(self.run_paths.sub("judgments") / "step1.csv")
         previous = [{**first[1], "행번호": "1"}, {**first[0], "행번호": "2"}, {**first[0], "URL": "https://www.otto.de/p/gone", "행번호": "3"}]
@@ -272,8 +272,9 @@ class Main(unittest.TestCase):
         self.assertEqual(s2.main(["--month", "2026-11"]), 0)
         folder = self.run_paths.sub("judgments")
         columns, rows = common.read_csv(folder / "step1.csv")
-        self.assertEqual(columns, list(common.load_output_spec(self.run_paths).internal_columns))
+        self.assertEqual(columns, list(common.load_output_spec(self.run_paths).internal_columns) + list(s2.STEP_COLUMNS))
         self.assertEqual([(r["흐름"], r["판정"]) for r in rows], [(s2.OSM_FLOW, s2.KEEP), (s2.SEARCH_FLOW, s2.KEEP)])
+        self.assertEqual([(r["excluded_at"], r["check_needed"]) for r in rows], [("", "false"), ("", "false")])
         self.assertEqual(len(common.read_csv(folder / "step1_summary.csv")[1]), 2)
         before = (folder / "step1.csv").stat().st_mtime_ns
         s2.main(["--month", "2026-11"])

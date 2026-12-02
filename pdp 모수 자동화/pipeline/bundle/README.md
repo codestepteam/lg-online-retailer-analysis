@@ -43,11 +43,13 @@
 | 열 | 값 |
 | --- | --- |
 | `flow` | `osm` / `search`(`흐름` OSM/검색) |
-| `excluded_at` | 행을 뺀 단계 id. 포함 행은 빈 값. 수동 보정으로 뺀 행은 그 보정이 대신한 판단 단계(예: Passap 냉장고 → `d_brand`) |
-| `reason_group` | 제외사유에서 대표 행 번호·페이지 제목·결정 번호를 뺀 묶음(판매자 이름은 남김) |
+| `excluded_at` | 행을 뺀 단계 id. 포함 행은 빈 값. 수동 보정으로 뺀 행은 그 보정이 대신한 판단 단계(예: Passap 냉장고 → `d_brand`, 회차 `config/manual_fixes.json`의 `excluded_at`) |
+| `reason_group` | 사유 틀: 행마다 달라지는 관찰값(브랜드, 판매자 이름, 걸린 키워드, 주소 조각, 대표 행 번호, 페이지 상태·제목)을 채우기 전 문구. 예: `대상 브랜드 아님({brand})`, `외부 판매자 ({name})`, `리퍼비시 단어 "{word}"(제외키워드 시트)`, `같은 상품(실제 도착 주소 같음, 대표 행 {first})`. 규칙 쪽 이름(제외 유형, 제품군 이름)과 고정 문구는 채운 그대로다. 설정 문구를 쓰는 사유는 설정 문구 그대로 |
 | `kept_by` | 예외로 남긴 단계 id들(`;`로 이음). 남긴 뒤 다른 단계에서 빠진 행도 그대로 둔다 |
 | `check_needed` | `true` / `false`(`판정`이 확인 필요) |
-| `corrected_by` | 손 보정 id들(`rules.json` `manual_corrections[].id`, `;`로 이음) |
+| `corrected_by` | 수동 보정 id들(`rules.json` `manual_corrections[].id` = 회차 `config/manual_fixes.json`의 `corrections[].id`, `;`로 이음) |
+
+이 다섯 열(`flow` 제외)은 판정 코드가 직접 내부판(`judgments/step1.csv`, `final/전체판정_내부_*.csv`) 끝에 적는다(`flow_steps.STEP_COLUMNS`). EY 공유본(`s6_share.py`)에는 넣지 않는다(`tests/test_flow_steps.py` `ShareUnchanged`).
 
 ## 숫자 세는 식
 
@@ -71,11 +73,11 @@
 | `python bundle/tools/compare_screen.py <묶음 폴더>` | 임시(A2 이후 삭제): 위 식으로 센 숫자와 `lg-pipeline` 개발 대시보드 API 숫자 비교(읽기 전용) |
 | `python -m unittest tests.test_bundle` | 단계 정의·식·변환 규칙 테스트 |
 
-## A2에서 판정 코드가 남길 것
+## 판정 코드가 남기는 곳(2026-12-02부터)
 
-| 열 | 지금(11월 예시) | A2 |
+| 열 | 예전(11월 예시 묶음, `derive_v2_bundle.py`) | 지금 |
 | --- | --- | --- |
-| `excluded_at` | 제외단계 + 제외사유 앞부분으로 추정 | 행을 뺀 코드 지점이 단계 id를 직접 적는다(s2 `judge`, s5 `judge_row`·`apply_seller`·`remove_duplicates`, 손 보정) |
-| `kept_by` | 메모 문구로 찾음. S2 묶음 예외(`d_bundle_category`, `d_bundle_part`)는 S2 뒤 판단에서 빠진 행의 메모가 남지 않아 일부만 | 예외로 남긴 지점이 단계 id를 적는다 |
-| `corrected_by` | 2026-11 손 보정 행번호 목록(D179~D183)으로 채움 | 손 보정 스크립트(또는 규칙으로 옮긴 코드)가 id를 적는다 |
-| `reason_group` | 사유 문자열에서 번호를 지워 만듦 | 사유 틀(번호 넣기 전 문구)을 그대로 적는다 |
+| `excluded_at` | 제외단계 + 제외사유 앞부분으로 추정 | 행을 뺀 검사 함수가 그때 실행 중인 단계 id를 적는다(`flow_steps.Case.excluded`, s5 중복은 `remove_duplicates`, 수동 보정은 `manual_fix.py`) |
+| `kept_by` | 메모 문구로 찾음. S2 묶음 예외는 S2 뒤 판단에서 빠진 행의 메모가 남지 않아 일부만 | 예외로 남긴 지점이 단계 id를 적는다(`d_bundle_category`, `d_bundle_part`, `d_ey_exception`) |
+| `corrected_by` | 2026-11 손 보정 행번호 목록(D179~D183)으로 채움 | `manual_fix.py`가 회차 `config/manual_fixes.json`(id, 대상 행번호와 대조 열, 바꿀 값, 근거)을 S5 판정 뒤에 적용하며 적는다. 파일이 없거나 비면 아무것도 하지 않는다 |
+| `reason_group` | 사유 문자열에서 번호를 지워 만듦 | 사유 틀(위 표)을 적는다 |

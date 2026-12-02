@@ -503,7 +503,7 @@ def main(argv):
     plan = plan_for()  # flow.json과 판정 함수가 맞지 않으면 여기서 멈춘다
     logger.info("판정 순서(flow.json): %s", " → ".join(plan.step_ids))
     rules = load_rules(run)
-    columns = spec.internal_columns
+    columns = spec.internal_columns + STEP_COLUMNS
     judged = judge_all(input_rows(run, rules), rules, columns, plan)
     if args.keep_numbers_from:
         judged, kept = keep_numbers(judged, read_csv(args.keep_numbers_from)[1])
