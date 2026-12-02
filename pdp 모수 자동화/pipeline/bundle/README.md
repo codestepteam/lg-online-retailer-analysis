@@ -2,7 +2,7 @@
 
 `lg-online-retailer-analysis`가 월마다 내보내고 `lg-pipeline` 대시보드 "PDP 모수 흐름" 화면이 받아 그리기만 하는 묶음이다. 묶음에는 단계·규칙·행만 넣는다. 화면 숫자는 화면이 `rows.csv`에서 센다. 묶음 안 숫자는 대조용(`checks.json`)이고, 예외는 행이 LG BigQuery에만 있는 OSM 조회 단계 숫자(`osm.json`)다. 그림은 넣지 않는다(화면이 `flow.json`으로 자동 배치). 규칙·단계 정의는 Git 파일로 관리하고 DB에는 행만 넣는다(2026-12-02 사용자 결정).
 
-형식 버전 1(2026-12-02, 0단계: 형식 확정). 처음 만든 11월 예시 묶음은 판정 코드가 `excluded_at` 등을 남기기 전이라 `tools/derive_v2_bundle.py`(임시)가 내부판에서 추정해 만들었다. 2026-12-02부터 판정 코드가 이 열들을 직접 남기고, 묶음은 `python run.py bundle`(`bundle_export.py`)로 만든다.
+형식 버전 1(2026-12-02, 0단계: 형식 확정). 처음 만든 11월 예시 묶음은 판정 코드가 `excluded_at` 등을 남기기 전이라 내부판에서 추정해 만들었다(그 변환 도구는 지웠다). 2026-12-02부터 판정 코드가 이 열들을 직접 남기고, 묶음은 `python run.py bundle`(`bundle_export.py`)로 만든다.
 
 2026-12-02 판정 코드를 `flow.json` 순서대로 실행하게 바꾸며 S2 단계를 코드 검사 순서에 맞게 나눴다(판정 결과는 한 행도 바뀌지 않음). `d_brand` 뒤에 `d_dishwasher`(식기세척기 조사 국가, 예전 `d_category`의 첫 검사)와 `d_retailer_code`(Electroplanet 상품명 약어·RTV 주소 분류, ②제품군 또는 ③리리부로 뺌. 예전에는 `d_category`·`d_keyword`에 나눠 적혀 있었지만 코드는 제품군 검사 중간에 돈다)를 넣었고, 뒤 단계의 `seq`는 2씩 밀렸다. `d_brand`·`d_retailer_code`·`d_category`·`d_keyword`·`d_page`는 `checks`로 하위 검사 순서를 적는다.
 
@@ -189,13 +189,11 @@ flowchart TD
 | `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 --out <폴더> [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 1로 끝난다. 로컬 폴더에만 쓴다(업로드 없음) |
 | `python bundle/bundle.py mermaid [flow.json]` | 단계 정의 → Mermaid flowchart 글(위 그림) |
 | `uv run --with jsonschema==4.23.0 python bundle/bundle.py check <묶음 폴더>` | 스키마, 단계 앞뒤 관계, `rules` 참조, 행 값과 단계 정의, manifest sha256·행 수, `checks.json`·OSM 숫자 대조 |
-| `python bundle/tools/derive_v2_bundle.py …` | 임시(A2 이후 삭제): 내부판 → 묶음. `excluded_at`은 `lg-pipeline` `dashboard/shared/pdp-candidate-flow.ts` `classifyExclusion`과 같은 규칙 |
-| `python bundle/tools/compare_screen.py <묶음 폴더>` | 임시(A2 이후 삭제): 위 식으로 센 숫자와 `lg-pipeline` 개발 대시보드 API 숫자 비교(읽기 전용) |
-| `python -m unittest tests.test_bundle tests.test_flow_steps` | 단계 정의·식·변환 규칙·그림, 판정 순서·단계 열·수동 보정 테스트 |
+| `python -m unittest tests.test_bundle tests.test_flow_steps` | 단계 정의·식·그림, 판정 순서·단계 열·수동 보정 테스트 |
 
 ## 판정 코드가 남기는 곳(2026-12-02부터)
 
-| 열 | 예전(11월 예시 묶음, `derive_v2_bundle.py`) | 지금 |
+| 열 | 예전(11월 예시 묶음, 추정) | 지금 |
 | --- | --- | --- |
 | `excluded_at` | 제외단계 + 제외사유 앞부분으로 추정 | 행을 뺀 검사 함수가 그때 실행 중인 단계 id를 적는다(`flow_steps.Case.excluded`, s5 중복은 `remove_duplicates`, 수동 보정은 `manual_fix.py`) |
 | `kept_by` | 메모 문구로 찾음. S2 묶음 예외는 S2 뒤 판단에서 빠진 행의 메모가 남지 않아 일부만 | 예외로 남긴 지점이 단계 id를 적는다(`d_bundle_category`, `d_bundle_part`, `d_ey_exception`) |
