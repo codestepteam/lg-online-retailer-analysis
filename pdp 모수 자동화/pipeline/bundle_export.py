@@ -1,7 +1,8 @@
 """묶음 내보내기: 판정 코드가 단계 열을 남긴 내부판 + 회차 설정 + OSM 기준일 보고로 PDP 모수 묶음 7개 파일을 로컬 폴더에 만든다.
 
-외부 호출·업로드 없음. 끝에 bundle/bundle.py check와 같은 검사를 하고, 문제가 있으면 실패(1)로 끝난다.
-사용: python pipeline/run.py bundle --month YYYY-MM --share-version v2 [--out <폴더>(기본 runs/{월}/bundle/)] [--internal <내부판 CSV>] [--share-file <공유본 이름>]
+끝에 bundle/bundle.py check와 같은 검사를 하고, 문제가 있으면 올리지 않고 실패(1)로 끝난다. 통과하면 GCS 묶음 위치
+(bundle_upload.py, gs://…/pdp-candidate-bundles/{월}/)에 올린다. --no-upload면 만들기만 한다. 유료 호출은 없다.
+사용: python pipeline/run.py bundle --month YYYY-MM --share-version v2 [--out <폴더>(기본 runs/{월}/bundle/)] [--internal <내부판 CSV>] [--share-file <공유본 이름>] [--no-upload]
 """
 import csv
 import hashlib
@@ -10,6 +11,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+import bundle_upload
 import flow_steps
 import manual_fix
 from bundle import rules_export
@@ -68,7 +70,7 @@ def write_json(path, data):
 
 
 def bundle_dir(run):
-    """묶음 기본 위치: 회차 폴더의 bundle/(runs/{월}/bundle/). lg-pipeline 적재는 이 폴더를 --bundle-dir로 받는다."""
+    """묶음을 만드는 로컬 작업 폴더: 회차 폴더의 bundle/(runs/{월}/bundle/, Git 제외). lg-pipeline에는 GCS로 전달한다."""
     return run.directory / "bundle"
 
 
@@ -112,11 +114,12 @@ def export(run, out, internal, share_version, share_file=None, logger=None):
 
 
 def main(argv):
-    parser = new_parser("묶음 내보내기: 내부판 + 설정 + OSM 기준일 보고 → 묶음 7개 파일(로컬 폴더, 업로드 없음)")
+    parser = new_parser("묶음 내보내기: 내부판 + 설정 + OSM 기준일 보고 → 묶음 7개 파일을 만들고 GCS에 올린다")
     parser.add_argument("--out", help="묶음을 쓸 폴더(기본: runs/{월}/bundle/)")
     parser.add_argument("--share-version", required=True, help="이 묶음이 맞는 공유본 판(예: v2)")
     parser.add_argument("--share-file", help="공유본 파일 이름(manifest 기록용)")
     parser.add_argument("--internal", help="내부판 CSV(기본: 회차 final 폴더의 내부판 하나)")
+    parser.add_argument("--no-upload", action="store_true", help="만들고 검사만 하고 GCS에 올리지 않는다")
     args = parser.parse_args(argv)
     run = RunPaths(args.month)
     logger = get_logger(run.create(), "bundle")
@@ -128,5 +131,17 @@ def main(argv):
     rows = json.loads((out / "checks.json").read_text(encoding="utf-8"))
     logger.info("묶음 %s: 행 %d(포함 %d, 제외 %d), 검사 %s", out, rows["rows"]["all"], rows["included"]["all"], rows["excluded"]["all"],
                 "통과" if not problems else f"문제 {len(problems)}건")
-    return 0 if not problems else 1
+    if problems:
+        logger.error("검사 문제가 있어 GCS에 올리지 않습니다")
+        return 1
+    if args.no_upload:
+        logger.info("--no-upload: GCS에 올리지 않았습니다")
+        return 0
+    try:
+        done = bundle_upload.upload(out, run.month, logger=logger)
+    except bundle_upload.UploadError as error:
+        logger.error("%s", error)
+        return 1
+    logger.info("묶음 %s: %d개 파일을 GCS에 올렸습니다(manifest 마지막)", run.month, len(done))
+    return 0
 

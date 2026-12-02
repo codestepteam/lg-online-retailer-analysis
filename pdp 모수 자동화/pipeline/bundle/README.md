@@ -20,10 +20,21 @@
 
 ## 위치와 적재
 
-묶음은 `runs/{YYYY-MM}/bundle/`에 둔다. 회차 폴더의 다른 추적 파일처럼 Git에 커밋한다(`rows.csv`도 `final/` 내부판처럼 추적). `lg-pipeline`에서는 행 적재(`import-pdp-candidates`) 뒤 아래로 검사하고 `--apply`로 반영한다(월간 운영 절차 3-1b).
+묶음은 GCS로 전달한다(2026-12-02 사용자 지시, D188). `run.py bundle`이 로컬 작업 폴더 `runs/{YYYY-MM}/bundle/`(Git 제외)에 만들고 검사를 통과하면 아래에 원래 이름 그대로 올린다. 같은 달을 다시 올리면 덮어쓴다(버전 폴더 없음).
+
+```
+gs://lg-content-capture-20260909-assets/pipeline/pdp-candidate-bundles/{YYYY-MM}/{manifest.json, flow.json, rules.json, osm.json, checks.json, rows.csv, terms.csv}
+```
+
+- `manifest.json`을 맨 마지막에 올린다. 읽는 쪽은 manifest `files`의 sha256으로 나머지를 확인하므로, 중간에 끊기면 예전 manifest가 남아 불일치로 드러난다.
+- 올린 객체마다 다시 읽어 로컬 sha256과 대조하고, 다르면 실패한다(데이터 파일이 다르면 manifest를 올리지 않는다).
+- 위치는 `bundle_upload.py`의 `DEFAULT_LOCATION` 하나이고, 시험할 때만 환경 변수 `PDP_BUNDLE_GCS_LOCATION`으로 바꾼다.
+- 인증(`google-cloud-storage`): `GOOGLE_APPLICATION_CREDENTIALS`(키 파일 경로)·ADC, 없으면 `GOOGLE_CREDENTIALS_JSON`(서비스 계정 키 JSON 문자열, `lg-pipeline`과 같은 이름).
+
+`lg-pipeline`에서는 행 적재(`import-pdp-candidates`) 뒤 GCS 묶음을 검사하고 `--apply`로 반영한다(월간 운영 절차 3-1b). 로컬 폴더 경로는 넘기지 않는다.
 
 ```sh
-python -m pipeline.operations import-pdp-candidate-bundle --bundle-dir "<lg-online-retailer-analysis>/pdp 모수 자동화/runs/YYYY-MM/bundle" --month YYYY-MM [--apply]
+python -m pipeline.operations import-pdp-candidate-bundle --month YYYY-MM [--apply]
 ```
 
 ## 단계(`flow.json` steps)
@@ -198,10 +209,11 @@ flowchart TD
 
 | 명령(`pipeline/` 폴더에서) | 하는 일 |
 | --- | --- |
-| `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 [--out <폴더>] [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. 기본 위치는 회차 폴더의 `runs/{YYYY-MM}/bundle/`(`--out`으로 바꿀 수 있다). `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 1로 끝난다. 로컬 폴더에만 쓴다(업로드 없음) |
+| `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 [--out <폴더>] [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. 기본 위치는 회차 폴더의 `runs/{YYYY-MM}/bundle/`(`--out`으로 바꿀 수 있다). `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 올리지 않고 1로 끝난다. 통과하면 GCS 묶음 위치에 올린다(`--no-upload`면 만들기만) |
+| `... python run.py bundle-upload --month 2026-11 --dir <묶음 폴더>` | 이미 만든 묶음 폴더 올리기(`bundle_upload.py`): 7개 파일, 위 검사 통과, manifest `month` = `--month`를 확인한 뒤 올린다 |
 | `python bundle/bundle.py mermaid [flow.json]` | 단계 정의 → Mermaid flowchart 글(위 그림) |
 | `uv run --with jsonschema==4.23.0 python bundle/bundle.py check <묶음 폴더>` | 스키마, 단계 앞뒤 관계, `rules` 참조, 행 값과 단계 정의, manifest sha256·행 수, `checks.json`·OSM 숫자 대조 |
-| `python -m unittest tests.test_bundle tests.test_flow_steps` | 단계 정의·식·그림, 판정 순서·단계 열·수동 보정 테스트 |
+| `python -m unittest tests.test_bundle tests.test_flow_steps tests.test_bundle_export tests.test_bundle_upload` | 단계 정의·식·그림, 판정 순서·단계 열·수동 보정, 내보내기, 올리기(가짜 GCS 클라이언트) 테스트 |
 
 ## 판정 코드가 남기는 곳(2026-12-02부터)
 

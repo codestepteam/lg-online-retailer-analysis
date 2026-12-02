@@ -1,11 +1,11 @@
-"""단계 실행 입구: python pipeline/run.py <단계> [--month YYYY-MM] [--dry-run|--run]. bundle은 묶음 내보내기(bundle_export.py, 외부 호출 없음)."""
+"""단계 실행 입구: python pipeline/run.py <단계> [--month YYYY-MM] [--dry-run|--run]. bundle은 묶음 내보내기와 GCS 올리기(bundle_export.py), bundle-upload는 이미 만든 묶음 폴더 올리기(bundle_upload.py)."""
 import importlib
 import sys
 
 from common import RunPaths
 
 STEPS = {"s0": "s0_config", "s1a": "s1a_osm", "s1b": "s1b_search", "s2": "s2_filter",
-         "s3": "s3_pages", "s4": "s4_sellers", "s5": "s5_judge", "s6": "s6_share", "next": "make_next_version", "bundle": "bundle_export"}
+         "s3": "s3_pages", "s4": "s4_sellers", "s5": "s5_judge", "s6": "s6_share", "next": "make_next_version", "bundle": "bundle_export", "bundle-upload": "bundle_upload"}
 
 
 def main(argv):

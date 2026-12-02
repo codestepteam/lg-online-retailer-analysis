@@ -748,6 +748,8 @@ D153, D154, D156, D157의 자동 결과 바꾸기는 `s1b`를 그 리테일러�
 
 **D187 (2026-12-02):** 사용자 결정: **PDP 모수 추출의 단계·순서·규칙의 원천은 이 저장소이고, `lg-pipeline` 대시보드 "PDP 모수 흐름" 화면은 이 저장소가 달마다 내보내는 묶음(`flow.json`, 규칙 값, 행, 대조값)을 받아 그리기만 한다.** 판정 코드(S2·S5)는 `pdp 모수 자동화/pipeline/bundle/flow.json` 순서대로 실행하고 정의와 등록표가 다르면 시작하지 않으며, 뺀 행에 `excluded_at`·`reason_group`·`kept_by`·`check_needed`·`corrected_by`를 내부판에 남긴다(EY 공유본 형식은 그대로). 묶음 숫자는 대조용이고 화면은 적재된 행에서 센다(OSM 조회 단계만 묶음 값). 단계 정의와 규칙은 DB가 아니라 Git 파일, 화면 문구는 짧은 명사구(결정 번호는 `refs`), 수동 보정은 그달 `runs/{YYYY-MM}/config/manual_fixes.json`, 묶음 위치는 `runs/{YYYY-MM}/bundle/`이다. 근거: 판정 코드가 바뀌어도 화면이 옛 방식으로 남는 것을 막는다. 커밋 `4794bc8`, `1a41ef7`, `bb63601`, `5198dbf`, `d633023`, `a78dc4d`. 한계: 11월 최종 판정 대조는 중간 산출물이 없어 대용 입력을 썼고, 10월은 단계 식별자가 없어 묶음이 없다. 절차는 `pdp 모수 자동화/06_월간_운영_절차.md` 3-1a·3-1b, 형식은 `pdp 모수 자동화/pipeline/bundle/README.md`.
 
+**D188 (2026-12-02):** 사용자 지시: **PDP 모수 묶음은 GCS에 올리고 `lg-pipeline`은 GCS에서 읽는다.** 위치는 `gs://lg-content-capture-20260909-assets/pipeline/pdp-candidate-bundles/{YYYY-MM}/` 바로 아래 7개 파일(원래 이름, 같은 달은 덮어씀, `manifest.json` 마지막, 올린 뒤 sha256 대조). `run.py bundle`이 검사 통과 뒤 올리고, 이미 만든 폴더는 `run.py bundle-upload`로 올린다. `runs/{YYYY-MM}/bundle/`은 로컬 작업 산출물(Git 제외)이다. D187의 "묶음 위치는 `runs/{YYYY-MM}/bundle/`"과 `lg-pipeline`이 로컬 폴더를 읽는 방식은 이 결정으로 바뀐다. 이유: 이 프로젝트의 다른 입력·산출물이 모두 GCS에 있고, 다른 저장소의 로컬 폴더를 경로로 넘기는 방식은 VM에서 동작하지 않는다. 미정: LG GCP에 보여 줄지. 11월 묶음(예전 설정으로 만든 예외)은 `bundle-upload`로 2026-12-02 올렸다.
+
 ## 이번 문서 정리에서 채택한 방법
 
 ### 2026-09-25 설명 방식에 대한 사용자 결정
