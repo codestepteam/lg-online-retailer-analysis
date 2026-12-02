@@ -52,6 +52,7 @@ PDP 모수 추출의 단계·순서·규칙의 원천은 이 저장소다. `lg-p
 - 화면에 나오는 `name`·`summary`·`checks[].name` 등은 짧은 명사구로 쓰고 결정 번호·두레이 번호·"칸"을 넣지 않는다(테스트가 막는다). 결정 번호는 `refs`에 적는다.
 - 행 단위 수동 보정은 손 스크립트가 아니라 그달 `runs/{YYYY-MM}/config/manual_fixes.json`에 적는다.
 - 모수 확정 뒤 `run.py bundle`로 묶음을 만들어 GCS `gs://lg-content-capture-20260909-assets/pipeline/pdp-candidate-bundles/{YYYY-MM}/`에 올리고, `lg-pipeline`은 GCS에서 읽어 적재한다. 로컬 폴더 경로를 `lg-pipeline`에 넘기지 않는다(`runs/{YYYY-MM}/bundle/`은 Git 제외 작업 폴더, D188). 자세한 것은 `pdp 모수 자동화/pipeline/bundle/README.md`와 `pdp 모수 자동화/06_월간_운영_절차.md` 3-1a·3-1b.
+- 판정 코드·`flow.json`·그달 설정을 바꾼 뒤 그 달 화면 순서도를 다시 맞추는 전체 절차(바뀐 것 판별·재판정 확인·묶음 올리기·적재·화면 확인)는 `lg-pipeline` 저장소의 `.agents/skills/lg-pdp-flow-update/SKILL.md` 스킬에 있다.
 
 ## 변경 후 문서 유지
 
