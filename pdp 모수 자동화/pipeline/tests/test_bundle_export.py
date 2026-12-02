@@ -48,6 +48,9 @@ class Export(unittest.TestCase):
         rules = json.loads((out / "rules.json").read_text(encoding="utf-8"))
         self.assertEqual([item["id"] for item in rules["manual_corrections"]], ["M1", "M2", "M3", "M4", "M5"])
 
+    def test_default_folder_is_month_bundle(self):
+        self.assertEqual(bundle_export.bundle_dir(self.run_paths), self.folder / "runs" / "2026-11" / "bundle")
+
     def test_internal_without_step_columns_stops(self):
         path = self.write([{name: "" for name in SPEC.internal_columns}], SPEC.internal_columns)
         with self.assertRaisesRegex(common.ConfigError, "단계 열이 없습니다"):

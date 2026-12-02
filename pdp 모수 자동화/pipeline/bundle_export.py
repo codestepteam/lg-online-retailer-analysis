@@ -1,7 +1,7 @@
 """묶음 내보내기: 판정 코드가 단계 열을 남긴 내부판 + 회차 설정 + OSM 기준일 보고로 PDP 모수 묶음 7개 파일을 로컬 폴더에 만든다.
 
 외부 호출·업로드 없음. 끝에 bundle/bundle.py check와 같은 검사를 하고, 문제가 있으면 실패(1)로 끝난다.
-사용: python pipeline/run.py bundle --month YYYY-MM --share-version v2 --out <폴더> [--internal <내부판 CSV>] [--share-file <공유본 이름>]
+사용: python pipeline/run.py bundle --month YYYY-MM --share-version v2 [--out <폴더>(기본 runs/{월}/bundle/)] [--internal <내부판 CSV>] [--share-file <공유본 이름>]
 """
 import csv
 import hashlib
@@ -67,6 +67,11 @@ def write_json(path, data):
     Path(path).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
 
+def bundle_dir(run):
+    """묶음 기본 위치: 회차 폴더의 bundle/(runs/{월}/bundle/). lg-pipeline 적재는 이 폴더를 --bundle-dir로 받는다."""
+    return run.directory / "bundle"
+
+
 def export(run, out, internal, share_version, share_file=None, logger=None):
     """묶음을 out 폴더에 쓰고 검사 문제 목록을 돌려준다(빈 목록이면 통과)."""
     spec = load_output_spec(run)
@@ -108,7 +113,7 @@ def export(run, out, internal, share_version, share_file=None, logger=None):
 
 def main(argv):
     parser = new_parser("묶음 내보내기: 내부판 + 설정 + OSM 기준일 보고 → 묶음 7개 파일(로컬 폴더, 업로드 없음)")
-    parser.add_argument("--out", required=True, help="묶음을 쓸 폴더")
+    parser.add_argument("--out", help="묶음을 쓸 폴더(기본: runs/{월}/bundle/)")
     parser.add_argument("--share-version", required=True, help="이 묶음이 맞는 공유본 판(예: v2)")
     parser.add_argument("--share-file", help="공유본 파일 이름(manifest 기록용)")
     parser.add_argument("--internal", help="내부판 CSV(기본: 회차 final 폴더의 내부판 하나)")
@@ -116,11 +121,12 @@ def main(argv):
     run = RunPaths(args.month)
     logger = get_logger(run.create(), "bundle")
     internal = Path(args.internal) if args.internal else latest_internal(run.sub("final"))
-    problems = export(run, args.out, internal, args.share_version, args.share_file, logger)
+    out = Path(args.out) if args.out else bundle_dir(run)
+    problems = export(run, out, internal, args.share_version, args.share_file, logger)
     for problem in problems:
         logger.error("묶음 검사 문제: %s", problem)
-    rows = json.loads((Path(args.out) / "checks.json").read_text(encoding="utf-8"))
-    logger.info("묶음 %s: 행 %d(포함 %d, 제외 %d), 검사 %s", args.out, rows["rows"]["all"], rows["included"]["all"], rows["excluded"]["all"],
+    rows = json.loads((out / "checks.json").read_text(encoding="utf-8"))
+    logger.info("묶음 %s: 행 %d(포함 %d, 제외 %d), 검사 %s", out, rows["rows"]["all"], rows["included"]["all"], rows["excluded"]["all"],
                 "통과" if not problems else f"문제 {len(problems)}건")
     return 0 if not problems else 1
 
