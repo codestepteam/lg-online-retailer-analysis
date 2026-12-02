@@ -4,6 +4,8 @@
 
 형식 버전 1(2026-12-02, 0단계: 형식 확정). 판정 코드는 아직 `excluded_at` 등을 남기지 않아, 11월 예시 묶음은 `tools/derive_v2_bundle.py`(임시)가 내부판에서 바꿔 만든다.
 
+2026-12-02 판정 코드를 `flow.json` 순서대로 실행하게 바꾸며 S2 단계를 코드 검사 순서에 맞게 나눴다(판정 결과는 한 행도 바뀌지 않음). `d_brand` 뒤에 `d_dishwasher`(식기세척기 조사 국가, 예전 `d_category`의 첫 검사)와 `d_retailer_code`(Electroplanet 상품명 약어·RTV 주소 분류, ②제품군 또는 ③리리부로 뺌. 예전에는 `d_category`·`d_keyword`에 나눠 적혀 있었지만 코드는 제품군 검사 중간에 돈다)를 넣었고, 뒤 단계의 `seq`는 2씩 밀렸다. `d_brand`·`d_retailer_code`·`d_category`·`d_keyword`·`d_page`는 `checks`로 하위 검사 순서를 적는다.
+
 ## 파일
 
 | 파일 | 내용 | 스키마 |
@@ -20,7 +22,8 @@
 
 | 필드 | 뜻 |
 | --- | --- |
-| `id`, `seq` | 단계 id, 판정 코드의 실제 실행 순서(겹치지 않음) |
+| `id`, `seq` | 단계 id, 판정 코드의 실제 실행 순서(겹치지 않음). `s2_filter.py`·`s5_judge.py`는 본선 판단 단계(`kind: decision`, `count_source: rows`, `parent` 없음)를 이 순서로 실행한다(`flow_steps.py`). 순서를 바꾸면 실행 순서가 바뀐다 |
+| `checks` | 본선 판단 단계 안의 하위 검사 `{id, name}` 목록. 코드의 여러 검사가 한 단계에 걸칠 때 적힌 순서대로 실행한다. 없으면 단계 id 하나가 검사 id다. 판정 코드의 등록표(`s2_filter.CHECKS`, `s5_judge.CHECKS`)와 하나라도 다르면 판정을 시작하지 않고 멈춘다 |
 | `stage` | `stages[]`의 id(S0 기본 설정 … 최종 모수) |
 | `kind` | terminal · process · decision · data · manual |
 | `name`, `summary`, `note` | 짧은 명사구 이름, 한 줄 요약, 도형 옆 메모 |

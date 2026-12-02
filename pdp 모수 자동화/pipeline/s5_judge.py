@@ -1,6 +1,8 @@
 """S5 최종 판정: S2 결과에 페이지 상태·판매자를 합쳐 내부판을 만든다.
 
-순서(D108): ③리리부(판매자) → ④페이지없음·영구품절·품절·판매중단 → ④중복. 한 행은 처음 걸린 단계에서 멈춘다.
+판정 순서는 bundle/flow.json의 s5 본선 판단 단계(seq 순, 단계 안에서는 checks 순)가 정한다(flow_steps.py). 지금 순서:
+d_page(페이지 기록 → 페이지 없음·영구품절 → 규칙 없는 상태) → d_accessory → d_category_path → d_seller_known → d_seller_excluded
+→ d_soldout(품절·판매중단, D108: 판매자를 먼저 본다) → d_duplicate(행 전체). 한 행은 처음 걸린 단계에서 멈춘다.
 페이지가 없거나 영구품절이면 판매자를 읽을 수 없으므로 그 상태로 바로 제외한다. 규칙 값은 retailer_rules.json의 final 절에서 읽는다.
 """
 import json
@@ -10,7 +12,9 @@ from collections import Counter
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import flow_steps
 from common import REPO_ROOT, ConfigError, RunPaths, get_logger, load_config, load_output_spec, new_parser, outputs_ready, read_csv, write_csv
+from flow_steps import STEP_COLUMNS, whole_rows
 from rules import codes
 from s2_filter import CHECK, DUPLICATE_STAGE, EXCLUDE, KEEP, OSM_FLOW, brand_prefix
 from s4_sellers import NORMAL_PAGE, html_reader
@@ -29,8 +33,11 @@ def add_memo(row, text):
     row["메모"] = "; ".join(part for part in (row["메모"], text) if part)
 
 
-def exclude(row, stage, reason):
+def exclude(row, stage, reason, case=None, template=None):
+    """제외로 적는다. case가 있으면 지금 단계 id와 사유 틀(template, 없으면 사유)을 남기고 그 행의 뒤 검사를 멈춘다."""
     row["판정"], row["제외단계"], row["제외사유"] = EXCLUDE, stage, reason
+    if case is not None:
+        case.excluded(reason if template is None else template)
 
 
 def effective_status(row, page, settings):
@@ -66,75 +73,160 @@ def unknown_outcome(row, evidence, settings):
     return None
 
 
-def apply_seller(row, seller, settings):
-    """판매자 규칙을 적용하고, 이 행이 제외로 끝났으면 True를 돌려준다."""
-    if seller is None or seller["판매자구분"] == UNKNOWN_KIND:
-        outcome = unknown_outcome(row, seller["근거"], settings) if seller else None
-        if outcome:
-            exclude(row, outcome["stage"], outcome["reason"])
-            return True
-        row["판정"] = CHECK
-        add_memo(row, settings["unknown_seller_memo"])
-        return False
-    name, kind = seller["판매자"], seller["판매자구분"]
-    label = settings["excluded_seller_types"].get(kind)
-    if label is None:
-        return False
-    rule = exception_for(row, name, kind, settings["include_exceptions"])
-    if rule:
-        add_memo(row, rule["memo"])
-        return False
-    exclude(row, "③리리부", f"{label} ({name})")
-    return True
-
-
 def category_exclusion(row, path, rules):
     """페이지 분류 경로가 조사 제품군 밖이면 (제외단계, 제외사유). 아니면 None."""
+    found = category_exclusion_hit(row, path, rules)
+    return found[:2] if found else None
+
+
+def category_exclusion_hit(row, path, rules):
+    """category_exclusion과 같고 사유 틀(설정 문구)까지 (제외단계, 제외사유, 사유 틀)로 돌려준다."""
     for rule in rules:
         if rule["retailer"] != row["리테일러"] or not path:
             continue
         found = re.search(rule["pattern"], path)
         if found:
-            return rule["stage"], rule["reason"].format(hit=found.group(0))
+            return rule["stage"], rule["reason"].format(hit=found.group(0)), rule["reason"]
     return None
 
 
-def exclude_for_page(row, outcome, status, page, settings):
-    exclude(row, outcome["stage"], outcome["reason"].format(status=status, title=page.get("title", "")[:settings["title_chars"]]))
+def exclude_for_page(row, outcome, status, page, settings, case=None):
+    exclude(row, outcome["stage"], outcome["reason"].format(status=status, title=page.get("title", "")[:settings["title_chars"]]), case, outcome["reason"])
 
 
-def judge_row(row, page, seller, settings):
-    """제외되지 않은 행 하나에 페이지·판매자 판정을 적용한다."""
+class Page(flow_steps.Case):
+    """S5 한 행의 판정 진행: 페이지 기록(page), 판매자 행(seller), 주소로 보정한 상태(status)와 그 처리(outcome)."""
+
+    def __init__(self, row, page, seller):
+        super().__init__(row, page=page, seller=seller, status="", outcome=None)
+
+
+# 판정 함수(검사 id → 함수). 순서는 bundle/flow.json이 정한다. 행 검사는 (case, settings), 전체 검사는 (rows, settings, 단계 id).
+def check_page_recorded(case, settings):
+    """페이지 확인 기록이 없으면 확인 필요. 있으면 페이지·판매자 열을 채우고 상태 처리를 찾아 둔다."""
+    row, page, seller = case.row, case.page, case.seller
     if page is None:
         row["판정"] = CHECK
         add_memo(row, settings["no_page_memo"])
+        case.stop()
         return
     row["페이지상태"], row["실제URL"] = page["status"], page.get("final_url") or row["URL"]
     if seller:
         row["판매자"], row["판매자구분"], row["판매자근거"] = seller["판매자"], seller["판매자구분"], seller["근거"][:settings["evidence_chars"]]
-    status = effective_status(row, page, settings)
-    outcome = page_outcome(status, settings, row["리테일러"])
-    if outcome and status not in settings["seller_before_status"]:
-        exclude_for_page(row, outcome, status, page, settings)
-        return
-    if status != NORMAL_PAGE and not outcome:
-        row["판정"] = CHECK
-        add_memo(row, f"페이지 {status}")
-        return
+    case.status = effective_status(row, page, settings)
+    case.outcome = page_outcome(case.status, settings, row["리테일러"])
+
+
+def check_page_outcome(case, settings):
+    if case.page is not None and case.outcome and case.status not in settings["seller_before_status"]:
+        exclude_for_page(case.row, case.outcome, case.status, case.page, settings, case)
+
+
+def check_page_unknown(case, settings):
+    if case.page is not None and case.status != NORMAL_PAGE and not case.outcome:
+        case.row["판정"] = CHECK
+        add_memo(case.row, f"페이지 {case.status}")
+        case.stop()
+
+
+def category_path(case):
     # 이미 저장된 분류 경로에 HTML 기호('Př&#237;slušenstv&#237;')가 남아 있을 수 있어 풀고 비교한다(11-24 ALZA)
-    path = unescape(page.get("category_path", "") or "")
-    word = settings["accessory_category"].get(row["리테일러"])
-    if word and word in path:
-        exclude(row, "③리리부", settings["accessory_reason"])
+    return unescape(case.page.get("category_path", "") or "")
+
+
+def check_accessory(case, settings):
+    if case.page is None:
         return
-    hit = category_exclusion(row, path, settings.get("category_exclusions", []))
-    if hit:
-        exclude(row, *hit)
+    word = settings["accessory_category"].get(case.row["리테일러"])
+    if word and word in category_path(case):
+        exclude(case.row, "③리리부", settings["accessory_reason"], case)
+
+
+def check_category_path(case, settings):
+    if case.page is None:
         return
-    if apply_seller(row, seller, settings):
+    found = category_exclusion_hit(case.row, category_path(case), settings.get("category_exclusions", []))
+    if found:
+        exclude(case.row, found[0], found[1], case, found[2])
+
+
+def check_seller_known(case, settings):
+    """판매자를 확인하지 못했으면 리테일러 규칙(unknown_seller_outcomes)대로 빼거나, 규칙 밖이면 확인 필요로 두고 다음 검사로 간다."""
+    row, seller = case.row, case.seller
+    if case.page is None or (seller is not None and seller["판매자구분"] != UNKNOWN_KIND):
         return
+    outcome = unknown_outcome(row, seller["근거"], settings) if seller else None
     if outcome:
-        exclude_for_page(row, outcome, status, page, settings)
+        exclude(row, outcome["stage"], outcome["reason"], case)
+        return
+    row["판정"] = CHECK
+    add_memo(row, settings["unknown_seller_memo"])
+
+
+def check_seller_excluded(case, settings):
+    """외부 판매자·브랜드 공식점·리퍼·중고면 뺀다. EY 예외 판매자(include_exceptions)면 메모를 남기고 남긴다(d_ey_exception)."""
+    row, seller = case.row, case.seller
+    if case.page is None or seller is None or seller["판매자구분"] == UNKNOWN_KIND:
+        return
+    name, kind = seller["판매자"], seller["판매자구분"]
+    label = settings["excluded_seller_types"].get(kind)
+    if label is None:
+        return
+    rule = exception_for(row, name, kind, settings["include_exceptions"])
+    if rule:
+        add_memo(row, rule["memo"])
+        case.keep("d_ey_exception")
+        return
+    exclude(row, "③리리부", f"{label} ({name})", case, f"{label} ({{name}})")
+
+
+def check_soldout(case, settings):
+    """판매자보다 뒤에 보는 상태(seller_before_status: 품절·판매중단)를 뺀다."""
+    if case.page is not None and case.outcome:
+        exclude_for_page(case.row, case.outcome, case.status, case.page, settings, case)
+
+
+@whole_rows
+def check_duplicate(rows, settings, step="d_duplicate"):
+    remove_duplicates(rows, settings["dedupe"], step)
+
+
+CHECKS = {"page_recorded": check_page_recorded, "page_outcome": check_page_outcome, "page_unknown": check_page_unknown, "d_accessory": check_accessory,
+          "d_category_path": check_category_path, "d_seller_known": check_seller_known, "d_seller_excluded": check_seller_excluded,
+          "d_soldout": check_soldout, "d_duplicate": check_duplicate}
+STAGE = "s5"
+_PLANS = {}
+
+
+def plan_for(flow=None):
+    """flow.json(기본: bundle/flow.json)의 s5 단계와 CHECKS를 맞춘 실행 계획. 다르면 ConfigError로 멈춘다."""
+    if flow is None:
+        if None not in _PLANS:
+            _PLANS[None] = flow_steps.Plan(flow_steps.load_flow(), STAGE, CHECKS)
+        return _PLANS[None]
+    return flow_steps.Plan(flow, STAGE, CHECKS)
+
+
+def row_plan(plan):
+    """행 하나에만 쓰는 계획(전체 검사 빼고)."""
+    single = object.__new__(flow_steps.Plan)
+    single.__dict__.update(plan.__dict__)
+    single.order = [item for item in plan.order if not getattr(item[2], "whole_rows", False)]
+    return single
+
+
+def store(case):
+    """판정 결과의 단계 기록을 행에 적는다(행에 단계 열이 있을 때만)."""
+    if flow_steps.has_step_columns(case.row):
+        flow_steps.record(case.row, case)
+
+
+def judge_row(row, page, seller, settings, plan=None):
+    """제외되지 않은 행 하나에 페이지·판매자 판정을 적용한다(중복은 보지 않는다)."""
+    case = Page(row, page, seller)
+    row_plan(plan or plan_for()).run([case], settings)
+    store(case)
+    return case
 
 
 def drop_params(url, names):
@@ -163,7 +255,7 @@ def duplicate_keys(url, retailer, dedupe):
     return (norm(drop_params(url, names), dedupe), raw, "tail") if names else (raw, raw, "url")
 
 
-def remove_duplicates(rows, dedupe):
+def remove_duplicates(rows, dedupe, step="d_duplicate"):
     """제외되지 않은 행끼리 같은 국가·리테일러 안에서 실제 도착 주소가 같으면 앞 행만 남긴다. 대표 주소(canonical)는 쓰지 않는다.
     꼬리 주소(설정 tail_pattern, D151) 행은 꼬리 없는 행보다 뒤에 본다. 그래서 둘 다 있으면 꼬리 주소 행이 빠진다."""
     first = {}
@@ -179,7 +271,10 @@ def remove_duplicates(rows, dedupe):
         scope = (row["국가"], row["리테일러"], key)
         if scope in first:
             number, first_raw = first[scope]
-            exclude(row, DUPLICATE_STAGE, dedupe["reasons"]["url" if raw == first_raw else how].format(first=number))
+            template = dedupe["reasons"]["url" if raw == first_raw else how]
+            exclude(row, DUPLICATE_STAGE, template.format(first=number))
+            if flow_steps.has_step_columns(row):
+                row["excluded_at"], row["reason_group"] = step, template
         else:
             first[scope] = (row["행번호"], raw)
 
@@ -236,13 +331,17 @@ def page_for(row, pages, sellers):
     return pages.get(row["URL"]), sellers.get(row["URL"]), ""
 
 
-def judge_all(rows, pages, sellers, settings):
+def judge_all(rows, pages, sellers, settings, plan=None):
+    """S2에서 빠지지 않은 행을 flow.json 순서대로 판정한다(중복은 행 전체로)."""
+    cases = []
     for row in rows:
         if row["판정"] != EXCLUDE:
             page, seller, memo = page_for(row, pages, sellers)
             add_memo(row, memo)
-            judge_row(row, page, seller, settings)
-    remove_duplicates(rows, settings["dedupe"])
+            cases.append(Page(row, page, seller))
+    (plan or plan_for()).run(cases, settings, rows)
+    for case in cases:
+        store(case)
     if "category_by_name" in settings:
         relabel_categories(rows, settings["category_by_name"])
     return rows
@@ -315,6 +414,8 @@ def main(argv):
     missing = [str(path) for path in needed if not path.exists()]
     if missing:
         raise ConfigError("S5 입력이 없습니다: " + ", ".join(missing))
+    plan = plan_for()  # flow.json과 판정 함수가 맞지 않으면 여기서 멈춘다
+    logger.info("판정 순서(flow.json): %s", " → ".join(plan.step_ids))
     columns, rows = read_csv(needed[0])
     if tuple(columns) != spec.internal_columns:
         raise ConfigError("step1.csv의 열이 output.json과 다릅니다")
@@ -325,7 +426,7 @@ def main(argv):
     pages = load_pages(needed[1])
     _, seller_rows = read_csv(needed[2])
     sellers = {row["요청URL"]: row for row in seller_rows}
-    judge_all(rows, pages, sellers, load_config(run, "retailer_rules")["final"])
+    judge_all(rows, pages, sellers, load_config(run, "retailer_rules")["final"], plan)
     found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"))
     fill_codes(rows, osm_codes(needed[3], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
     write_csv(judgments / CODE_EVIDENCE_NAME, CODE_EVIDENCE_COLUMNS, code_evidence(rows, found), overwrite=True)

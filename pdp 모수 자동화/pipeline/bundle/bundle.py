@@ -142,6 +142,9 @@ def flow_problems(flow):
     exclusion_ids = [step["exclusion"]["id"] for step in flow["steps"] if step.get("exclusion")]
     if len(set(exclusion_ids)) != len(exclusion_ids):
         problems.append("exclusion id가 겹친다")
+    check_ids = [check["id"] for step in flow["steps"] for check in step.get("checks", [])]
+    if len(set(check_ids)) != len(check_ids) or set(check_ids) & set(ids):
+        problems.append("checks id가 겹치거나 단계 id와 같다")
     for step in flow["steps"]:
         if step["stage"] not in stages:
             problems.append(f"{step['id']}: 없는 stage {step['stage']}")
@@ -157,6 +160,8 @@ def flow_problems(flow):
                 problems.append(f"{step['id']}: 없는 갈래 대상 {target}")
         if bool(step.get("exclusion")) != bool(step.get("exclude_when")):
             problems.append(f"{step['id']}: exclusion과 exclude_when은 함께 쓴다")
+        if step.get("checks") and (step["kind"] != "decision" or step["count_source"] != "rows" or parent):
+            problems.append(f"{step['id']}: checks는 본선 판단 단계(decision, count_source rows)에만 둔다")
     return problems
 
 

@@ -1,6 +1,8 @@
 """S2 1차 거르기: 상품명·주소만으로 브랜드 → 제품군 → 리리부 순서로 판정한다. 중복은 여기서 빼지 않고 S5가 접속 후 URL로 본다(2026-11-23).
 
-제품군 단계에는 리테일러별 상품명 약어(Electroplanet), 주소 분류(RTV), OSM 상품명의 제외 단어 검사가 들어 있다(D143).
+판정 순서는 bundle/flow.json의 s2 본선 판단 단계(seq 순, 단계 안에서는 checks 순)가 정한다(flow_steps.py). 지금 순서:
+d_brand(검색어 제품군 해석 → 브랜드 이름 → 상품명 맨 앞 브랜드) → d_dishwasher → d_retailer_code(상품명 약어 Electroplanet, 주소 분류 RTV, D143)
+→ d_category(OSM 상품명 제외 단어 → 검색 행 제품군 단어) → d_keyword(제외 키워드 → 주소 리셀 표시 → 부품 의심 → 주소 메모).
 
 페이지를 열어야 아는 판단(판매자, 실제 도착 주소)은 S3 이후에 한다. 규칙 값은 회차 폴더의 config에서 읽는다.
 """
@@ -8,7 +10,9 @@ import re
 from collections import Counter
 from urllib.parse import urlparse
 
+import flow_steps
 from common import ConfigError, RunPaths, get_logger, load_config, load_output_spec, new_parser, outputs_ready, read_csv, write_csv
+from flow_steps import STEP_COLUMNS
 
 BRAND_STAGE, CATEGORY_STAGE, KEYWORD_STAGE, DUPLICATE_STAGE = "①브랜드", "②제품군", "③리리부", "④중복"
 KEEP, EXCLUDE, CHECK = "남김", "제외", "확인 필요"
@@ -196,15 +200,20 @@ class Rules:
 
     def url_category(self, row):
         """주소 경로 첫 칸(리테일러 상품 분류)으로 판정한다. 대상 분류면 None, 아니면 (제외단계, 제외사유)."""
+        found = self.url_category_hit(row)
+        return found[:2] if found else None
+
+    def url_category_hit(self, row):
+        """url_category와 같고 사유 틀(설정 문구)까지 (제외단계, 제외사유, 사유 틀)로 돌려준다."""
         for rule in self.url_categories:
             if rule["country"] != row["국가"] or rule["retailer"] != row["리테일러"]:
                 continue
             segment = (urlparse(row["URL"]).path.strip("/").split("/") or [""])[0].lower()
             if rule["parts"].search(segment):
-                return KEYWORD_STAGE, rule["parts_reason"].format(segment=segment)
+                return KEYWORD_STAGE, rule["parts_reason"].format(segment=segment), rule["parts_reason"]
             if rule["allow"].search(segment):
                 return None
-            return CATEGORY_STAGE, rule["other_reason"].format(segment=segment)
+            return CATEGORY_STAGE, rule["other_reason"].format(segment=segment), rule["other_reason"]
         return None
 
     def osm_negative_hit(self, name):
@@ -216,13 +225,18 @@ class Rules:
         return None
 
     def url_exclusion(self, row):
+        found = self.url_exclusion_hit(row)
+        return found[0] if found else None
+
+    def url_exclusion_hit(self, row):
+        """주소에 리셀·아웃렛 표시가 있으면 (제외사유, 사유 틀). 아니면 None."""
         for rule in self.retailer_rules["url_exclusions"]:
             if rule["country"] != row["국가"] or rule.get("retailer", row["리테일러"]) != row["리테일러"]:
                 continue
             url = row["URL"].lower() if rule["ignore_case"] else row["URL"]
             hit = next((word for word in rule["contains"] if word in url), None)
             if hit:
-                return rule["reason"].format(hit=hit)
+                return rule["reason"].format(hit=hit), rule["reason"]
         return None
 
 
@@ -245,78 +259,169 @@ def search_rows(path, source_name, rules):
                "검색어": row["J열검색어"], "엑셀행번호": row["엑셀행번호"], "광고여부": row["광고여부"], "OSM_RK": "", "OSM_SOURCE_TYPE": ""}
 
 
-def judge(row, rules):
-    """(판정, 제외단계, 제외사유, 메모)를 돌려준다."""
-    country, div, name, url = row["국가"], row["제품군"], row["상품명"] or "", row["URL"]
-    memo, notes = [], []
-    common = rules.common
-    is_search = row["흐름"] == SEARCH_FLOW
-    dishwasher_outside = div == common["dishwasher_div"] and country not in common["dishwasher_countries"]
-    targets = rules.target_brands(country, div)
-    if is_search:
-        if div == "?":
-            return CHECK, CATEGORY_STAGE, "검색어 제품군 해석 불가", ""
-        found = rules.brands_in(f"{name} {url_words(url)}", targets)
+class Verdict(flow_steps.Case):
+    """S2 한 행의 판정 진행: (판정, 제외단계, 제외사유)와 메모 두 갈래(memo는 확인 필요로 만드는 말, notes는 덧붙이는 말)."""
+
+    def __init__(self, row, rules):
+        country, div = row["국가"], row["제품군"]
+        common = rules.common
+        super().__init__(row, status=KEEP, stage="", reason="", memo=[], notes=[], country=country, div=div, name=row["상품명"] or "", url=row["URL"],
+                         is_search=row["흐름"] == SEARCH_FLOW, targets=rules.target_brands(country, div),
+                         dishwasher_outside=div == common["dishwasher_div"] and country not in common["dishwasher_countries"])
+
+    def exclude(self, stage, reason, template):
+        self.status, self.stage, self.reason = EXCLUDE, stage, reason
+        self.excluded(template)
+
+    def check(self, stage, reason):
+        """확인 필요로 두고 S2의 뒤 검사를 하지 않는다(제외단계·사유는 그대로 적는다)."""
+        self.status, self.stage, self.reason = CHECK, stage, reason
+        self.stop()
+
+    def result(self):
+        """(판정, 제외단계, 제외사유, 메모). 중간에 멈춘 행은 메모를 남기지 않는다."""
+        if self.stopped:
+            return self.status, self.stage, self.reason, ""
+        return (CHECK if self.memo else KEEP), "", "", "; ".join(self.memo + self.notes)
+
+
+# 판정 함수(검사 id → 함수). 순서는 bundle/flow.json이 정한다.
+def check_search_div(case, rules):
+    if case.is_search and case.div == "?":
+        case.check(CATEGORY_STAGE, "검색어 제품군 해석 불가")
+
+
+def check_brand_name(case, rules):
+    if case.is_search:
+        found = rules.brands_in(f"{case.name} {url_words(case.url)}", case.targets)
         if not found:
-            return EXCLUDE, BRAND_STAGE, "대상 브랜드 이름 없음(상품명·주소)", ""
-        if len(found) > 1:
-            memo.append("대상 브랜드 여러 개: " + ",".join(found))
-    elif not dishwasher_outside:
-        brand = brand_prefix(row["OSM브랜드"], row["리테일러"], rules.common.get("osm_brand_prefix"))
-        if not targets:
-            return CHECK, BRAND_STAGE, f"경쟁브랜드 목록 없음({country} {div})", ""
-        if brand not in targets:
-            return EXCLUDE, BRAND_STAGE, f"대상 브랜드 아님({brand})", ""
-    lead = rules.lead_brand(row)
-    if lead and targets and lead not in targets:
-        return EXCLUDE, BRAND_STAGE, f"상품명 맨 앞 브랜드가 대상 아님({lead})", ""
-    if dishwasher_outside:
-        return EXCLUDE, CATEGORY_STAGE, common["dishwasher_reason"], ""
-    for found in (rules.name_code(row), rules.url_category(row)):
-        if found:
-            return EXCLUDE, found[0], found[1], ""
-    if not is_search:
-        negative = rules.osm_negative_hit(name)
+            case.exclude(BRAND_STAGE, "대상 브랜드 이름 없음(상품명·주소)", "대상 브랜드 이름 없음(상품명·주소)")
+        elif len(found) > 1:
+            case.memo.append("대상 브랜드 여러 개: " + ",".join(found))
+    elif not case.dishwasher_outside:
+        brand = brand_prefix(case.row["OSM브랜드"], case.row["리테일러"], rules.common.get("osm_brand_prefix"))
+        if not case.targets:
+            case.check(BRAND_STAGE, f"경쟁브랜드 목록 없음({case.country} {case.div})")
+        elif brand not in case.targets:
+            case.exclude(BRAND_STAGE, f"대상 브랜드 아님({brand})", "대상 브랜드 아님({brand})")
+
+
+def check_lead_brand(case, rules):
+    lead = rules.lead_brand(case.row)
+    if lead and case.targets and lead not in case.targets:
+        case.exclude(BRAND_STAGE, f"상품명 맨 앞 브랜드가 대상 아님({lead})", "상품명 맨 앞 브랜드가 대상 아님({lead})")
+
+
+def check_dishwasher(case, rules):
+    if case.dishwasher_outside:
+        case.exclude(CATEGORY_STAGE, rules.common["dishwasher_reason"], rules.common["dishwasher_reason"])
+
+
+def check_name_code(case, rules):
+    found = rules.name_code(case.row)
+    if found:
+        case.exclude(found[0], found[1], found[1])
+
+
+def check_url_category(case, rules):
+    found = rules.url_category_hit(case.row)
+    if found:
+        case.exclude(*found)
+
+
+def check_osm_negative(case, rules):
+    if not case.is_search:
+        negative = rules.osm_negative_hit(case.name)
         if negative:
-            return EXCLUDE, CATEGORY_STAGE, f"대상 제품군 아님({negative}, OSM 상품명에 대상 제품군 단어 없음)", ""
+            reason = f"대상 제품군 아님({negative}, OSM 상품명에 대상 제품군 단어 없음)"
+            case.exclude(CATEGORY_STAGE, reason, reason)
+
+
+def check_search_category(case, rules):
     categories = rules.categories
-    if is_search:
-        result, category_name = rules.check_search_category(f"{name} {url_words(url)}")
+    if case.is_search:
+        result, category_name = rules.check_search_category(f"{case.name} {url_words(case.url)}")
         if result == "제외":
-            return EXCLUDE, CATEGORY_STAGE, f"대상 제품군 아님({category_name})", ""
-        if result == "묶음":
-            notes.append(f"묶음 상품({category_name} 함께 판매, 대상 제품이 있어 유지, D052)")
+            reason = f"대상 제품군 아님({category_name})"
+            case.exclude(CATEGORY_STAGE, reason, reason)
+        elif result == "묶음":
+            case.notes.append(f"묶음 상품({category_name} 함께 판매, 대상 제품이 있어 유지, D052)")
+            case.keep("d_bundle_category")
         elif result == "냉동고":
-            notes.append(categories["freezer_note"])
+            case.notes.append(categories["freezer_note"])
         elif result == "단어없음":
-            notes.append(categories["no_category_note"])
-    elif re.search(categories["freezer_head"], rules.head(name)) and not re.search(categories["freezer_combo_osm"], name.lower()):
-        notes.append(categories["freezer_note"])
-    hit = rules.keyword_hit(country, name)
-    if hit and rules.part_in_bundle(country, name):
-        notes.append(f'묶음 상품(부품 단어 "{hit[1]}"는 + 뒤에 덧붙은 구성품, 앞에 대상 제품이 있어 유지, D052)')
+            case.notes.append(categories["no_category_note"])
+    elif re.search(categories["freezer_head"], rules.head(case.name)) and not re.search(categories["freezer_combo_osm"], case.name.lower()):
+        case.notes.append(categories["freezer_note"])
+
+
+def check_keyword_word(case, rules):
+    hit = rules.keyword_hit(case.country, case.name)
+    if hit and rules.part_in_bundle(case.country, case.name):
+        case.notes.append(f'묶음 상품(부품 단어 "{hit[1]}"는 + 뒤에 덧붙은 구성품, 앞에 대상 제품이 있어 유지, D052)')
+        case.keep("d_bundle_part")
     elif hit:
-        return EXCLUDE, KEYWORD_STAGE, f'{hit[0]} 단어 "{hit[1]}"(제외키워드 시트)', ""
-    excluded = rules.url_exclusion(row)
-    if excluded:
-        return EXCLUDE, KEYWORD_STAGE, excluded, ""
-    if rules.part_suspect(country).search(rules.head(name)):
-        memo.append(categories["part_suspect_memo"])
-    notes += [item["note"] for item in rules.retailer_rules["url_notes"] if item["retailer"] == row["리테일러"] and item["contains"] in url]
-    return (CHECK if memo else KEEP), "", "", "; ".join(memo + notes)
+        case.exclude(KEYWORD_STAGE, f'{hit[0]} 단어 "{hit[1]}"(제외키워드 시트)', f'{hit[0]} 단어 "{{word}}"(제외키워드 시트)')
 
 
-def judge_all(rows, rules, columns):
-    """모든 행을 판정하고 내부판 열로 채운다.
+def check_url_exclusion(case, rules):
+    found = rules.url_exclusion_hit(case.row)
+    if found:
+        case.exclude(KEYWORD_STAGE, *found)
+
+
+def check_part_suspect(case, rules):
+    if rules.part_suspect(case.country).search(rules.head(case.name)):
+        case.memo.append(rules.categories["part_suspect_memo"])
+
+
+def check_url_notes(case, rules):
+    case.notes += [item["note"] for item in rules.retailer_rules["url_notes"] if item["retailer"] == case.row["리테일러"] and item["contains"] in case.url]
+
+
+CHECKS = {"search_div": check_search_div, "brand_name": check_brand_name, "lead_brand": check_lead_brand, "d_dishwasher": check_dishwasher,
+          "name_code": check_name_code, "url_category": check_url_category, "osm_negative": check_osm_negative, "search_category": check_search_category,
+          "keyword_word": check_keyword_word, "url_exclusion": check_url_exclusion, "part_suspect": check_part_suspect, "url_notes": check_url_notes}
+STAGE = "s2"
+_PLANS = {}
+
+
+def plan_for(flow=None):
+    """flow.json(기본: bundle/flow.json)의 s2 단계와 CHECKS를 맞춘 실행 계획. 다르면 ConfigError로 멈춘다."""
+    if flow is None:
+        if None not in _PLANS:
+            _PLANS[None] = flow_steps.Plan(flow_steps.load_flow(), STAGE, CHECKS)
+        return _PLANS[None]
+    return flow_steps.Plan(flow, STAGE, CHECKS)
+
+
+def judge_cases(rows, rules, plan=None):
+    """행마다 Verdict를 만들어 flow.json 순서대로 판정한다."""
+    return (plan or plan_for()).run([Verdict(row, rules) for row in rows], rules)
+
+
+def judge(row, rules, plan=None):
+    """(판정, 제외단계, 제외사유, 메모)를 돌려준다."""
+    return judge_cases([row], rules, plan)[0].result()
+
+
+def judge_all(rows, rules, columns, plan=None):
+    """모든 행을 판정하고 내부판 열로 채운다. columns에 단계 열(STEP_COLUMNS)이 있으면 excluded_at·reason_group·kept_by·check_needed도 적는다.
 
     요청 URL이 같아도 여기서는 중복으로 빼지 않는다(2026-11-23 사용자 결정). 중복은 S5가 접속 후 URL로만 판정한다.
     S3는 겹치지 않는 요청 URL만 한 번씩 열므로 Zyte 호출 수는 늘지 않는다.
     """
+    steps = set(STEP_COLUMNS) <= set(columns)
     judged = []
-    for number, row in enumerate(rows, start=1):
-        status, stage, reason, memo = judge(row, rules)
-        judged.append({**row, "행번호": str(number), "판정": status, "제외단계": stage, "제외사유": reason, "메모": memo,
-                       "페이지확인규칙": rules.page_rule_text.get((row["국가"], row["리테일러"]), ""), **{name: "" for name in JUDGED_ELSEWHERE}})
+    for number, (row, case) in enumerate(zip(rows, judge_cases(rows, rules, plan)), start=1):
+        status, stage, reason, memo = case.result()
+        item = {**row, "행번호": str(number), "판정": status, "제외단계": stage, "제외사유": reason, "메모": memo,
+                "페이지확인규칙": rules.page_rule_text.get((row["국가"], row["리테일러"]), ""), **{name: "" for name in JUDGED_ELSEWHERE}}
+        if steps:
+            flow_steps.blank(item)
+            flow_steps.record(item, case)
+            flow_steps.finish(item)
+        judged.append(item)
     extra = set(judged[0]) ^ set(columns) if judged else set()
     if extra:
         raise ConfigError(f"S2 행의 열이 output.json과 다릅니다: {sorted(extra)}")
@@ -395,12 +500,15 @@ def main(argv):
     spec = load_output_spec(run)
     if not {BRAND_STAGE, CATEGORY_STAGE, KEYWORD_STAGE, DUPLICATE_STAGE} <= set(spec.exclusion_stages):
         raise ConfigError("output.json의 제외단계 값이 S2와 다릅니다")
+    plan = plan_for()  # flow.json과 판정 함수가 맞지 않으면 여기서 멈춘다
+    logger.info("판정 순서(flow.json): %s", " → ".join(plan.step_ids))
     rules = load_rules(run)
-    judged = judge_all(input_rows(run, rules), rules, spec.internal_columns)
+    columns = spec.internal_columns
+    judged = judge_all(input_rows(run, rules), rules, columns, plan)
     if args.keep_numbers_from:
         judged, kept = keep_numbers(judged, read_csv(args.keep_numbers_from)[1])
         logger.info("앞 판 행번호 이어받음 %d행, 새 번호 %d행, 앞 판에만 있던 번호 %d개 %s", kept["kept"], kept["new"], len(kept["gone"]), kept["gone"][:20])
-    write_csv(outputs[0], list(spec.internal_columns), judged, overwrite=args.force)
+    write_csv(outputs[0], list(columns), judged, overwrite=args.force)
     write_csv(outputs[1], SUMMARY_COLUMNS, summarize(judged), overwrite=args.force)
     logger.info("S2 끝: %d행, 판정 %s", len(judged), dict(Counter(row["판정"] for row in judged)))
     return 0
