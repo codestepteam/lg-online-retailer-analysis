@@ -18,6 +18,14 @@
 | `osm.json` | 기준일 선정 기준(`selection`: 조회 기간, 백분위, 최소 비율, 최소 수집일, 출처 표, 동일 URL에서 남기는 순서), 리테일러별 요청·선정 기준일(`retailers`), OSM 조회 단계 행 수(`counts`) | `schema/osm.schema.json` |
 | `checks.json` | 대조값: 전체·포함·제외·확인 필요, 단계별 제외 수, `kept_by`·`corrected_by` 수, 제외단계 값별 수, `rows.csv` sha256(모두 전체/osm/search) | `schema/checks.schema.json` |
 
+## 위치와 적재
+
+묶음은 `runs/{YYYY-MM}/bundle/`에 둔다. 회차 폴더의 다른 추적 파일처럼 Git에 커밋한다(`rows.csv`도 `final/` 내부판처럼 추적). `lg-pipeline`에서는 행 적재(`import-pdp-candidates`) 뒤 아래로 검사하고 `--apply`로 반영한다(월간 운영 절차 3-1b).
+
+```sh
+python -m pipeline.operations import-pdp-candidate-bundle --bundle-dir "<lg-online-retailer-analysis>/pdp 모수 자동화/runs/YYYY-MM/bundle" --month YYYY-MM [--apply]
+```
+
 ## 단계(`flow.json` steps)
 
 | 필드 | 뜻 |
@@ -190,7 +198,7 @@ flowchart TD
 
 | 명령(`pipeline/` 폴더에서) | 하는 일 |
 | --- | --- |
-| `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 --out <폴더> [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 1로 끝난다. 로컬 폴더에만 쓴다(업로드 없음) |
+| `uv run --python 3.12 --with-requirements requirements.txt python run.py bundle --month 2026-11 --share-version v2 [--out <폴더>] [--internal <내부판 CSV>] [--share-file <공유본 이름>]` | 묶음 내보내기(`bundle_export.py`): 판정 코드가 단계 열을 남긴 내부판(기본: 회차 `final/`의 내부판 하나) + 회차 `config/`(`manual_fixes.json` 포함) + `candidates/osm_date_report.md`·`osm_query.sql` → 7개 파일. 기본 위치는 회차 폴더의 `runs/{YYYY-MM}/bundle/`(`--out`으로 바꿀 수 있다). `manifest.row_columns_source`는 모두 `judge`. 끝에 아래 `check`와 같은 검사를 하고 문제가 있으면 1로 끝난다. 로컬 폴더에만 쓴다(업로드 없음) |
 | `python bundle/bundle.py mermaid [flow.json]` | 단계 정의 → Mermaid flowchart 글(위 그림) |
 | `uv run --with jsonschema==4.23.0 python bundle/bundle.py check <묶음 폴더>` | 스키마, 단계 앞뒤 관계, `rules` 참조, 행 값과 단계 정의, manifest sha256·행 수, `checks.json`·OSM 숫자 대조 |
 | `python -m unittest tests.test_bundle tests.test_flow_steps` | 단계 정의·식·그림, 판정 순서·단계 열·수동 보정 테스트 |
