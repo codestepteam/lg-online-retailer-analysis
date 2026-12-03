@@ -13,6 +13,7 @@ python bundle.py mermaid [flow.json] : 단계 정의를 Mermaid flowchart 글로
 import csv
 import hashlib
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -22,6 +23,10 @@ SCHEMA_DIR = HERE / "schema"
 FLOWS = ("osm", "search")
 ROW_EXTRA_COLUMNS = ["flow", "excluded_at", "reason_group", "kept_by", "check_needed", "corrected_by"]
 LIST_SEPARATOR = ";"
+# 브랜드 구분(LG·경쟁사·브랜드 미확인): 빈 값은 미확인, 대문자로 바꾼 값이 LG·LGE로 시작하고 뒤에 영문·숫자가 바로 이어지지 않으면
+# LG('LG', 'LG ELECTRONICS', 'LGE'), 그 밖은 경쟁사. lg-pipeline 대시보드의 LG·경쟁사 구분(LGEVAL-016)과 같은 식이다.
+BRAND_GROUPS = ("lg", "competitor", "unknown")
+LG_BRAND = re.compile(r"LGE?(?![A-Z0-9])")
 JSON_FILES = {"manifest.json": "manifest", "flow.json": "flow", "rules.json": "rules", "osm.json": "osm", "checks.json": "checks"}
 CSV_FILES = {"rows.csv": "rows", "terms.csv": "terms"}
 
@@ -46,6 +51,24 @@ def split_list(value):
 
 def is_true(value):
     return value == "true"
+
+
+def brand_group(brand):
+    """행 브랜드 → 'lg' | 'competitor' | 'unknown'."""
+    key = (brand or "").strip().upper()
+    if not key:
+        return "unknown"
+    return "lg" if LG_BRAND.match(key) else "competitor"
+
+
+def osm_brand_group(brand, retailer, prefix=None):
+    """OSM 표기 브랜드 → 브랜드 구분. osm_brand_prefix 리테일러('【LG 樂金】' 등)는 S1a 쿼리 BRAND_KEY처럼 맨 앞 영문 단어로 본다."""
+    key = (brand or "").strip().upper()
+    prefix = prefix or {}
+    if key and retailer.upper() in {name.upper() for name in prefix.get("retailers", [])}:
+        found = re.match(prefix["pattern"], key)
+        key = found.group(1) if found else key
+    return brand_group(key)
 
 
 def step_counts(flow, rows):
@@ -107,6 +130,21 @@ def make_checks(flow, rows, rows_sha256):
         "kept_by_step": {step: by_flow(lambda row, step=step: step in split_list(row["kept_by"])) for step in keeping},
         "corrected_by": dict(sorted(corrections.items())),
         "by_stage_label": dict(sorted(Counter(row["제외단계"] for row in rows if row["excluded_at"]).items())),
+        "by_brand": {group: brand_checks(flow, [row for row in rows if brand_group(row["브랜드"]) == group]) for group in BRAND_GROUPS},
+    }
+
+
+def brand_checks(flow, rows):
+    """checks.json by_brand 한 구분: 브랜드 구분 행만의 행·포함·제외·확인 필요·단계별 제외·예외로 남김(흐름 나눔 없음)."""
+    excluding = [step["id"] for step in flow["steps"] if step.get("exclusion") and step["count_source"] == "rows"]
+    keeping = [step["id"] for step in flow["steps"] if step.get("keeps")]
+    return {
+        "rows": len(rows),
+        "included": sum(not row["excluded_at"] for row in rows),
+        "excluded": sum(bool(row["excluded_at"]) for row in rows),
+        "check_needed": sum(is_true(row["check_needed"]) and not row["excluded_at"] for row in rows),
+        "excluded_by_step": {step: sum(row["excluded_at"] == step for row in rows) for step in excluding},
+        "kept_by_step": {step: sum(step in split_list(row["kept_by"]) for row in rows) for step in keeping},
     }
 
 
@@ -225,6 +263,28 @@ def check_bundle(bundle_dir):
         problems.append(f"osm.json candidate_rows {osm['candidate_rows']} != rows.csv OSM 행 {osm_rows}")
     if osm["query_rows"] - osm["same_url_excluded"] - osm["home_excluded"] != osm["candidate_rows"]:
         problems.append("osm.json: 조회 − 동일 URL − 첫 화면 ≠ 후보")
+    prefix = loaded["rules.json"].get("brands", {}).get("matching", {}).get("osm_brand_prefix")
+    problems += osm_brand_problems(loaded["osm.json"], loaded["rows.csv"], prefix)
+    return problems
+
+
+def osm_brand_problems(osm, rows, prefix):
+    """osm.json counts_by_brand(있을 때): 구분을 더하면 counts이고, 구분별 후보 행이 rows.csv OSM 행의 OSM브랜드 구분과 같은지."""
+    by_brand = osm.get("counts_by_brand")
+    if not by_brand:
+        return []
+    problems = []
+    for key, total in osm["counts"].items():
+        if sum(by_brand[group][key] for group in BRAND_GROUPS) != total:
+            problems.append(f"osm.json counts_by_brand {key}: 구분을 더한 값이 counts와 다름")
+    for group in BRAND_GROUPS:
+        numbers = by_brand[group]
+        if numbers["query_rows"] - numbers["same_url_excluded"] - numbers["home_excluded"] != numbers["candidate_rows"]:
+            problems.append(f"osm.json counts_by_brand {group}: 조회 − 동일 URL − 첫 화면 ≠ 후보")
+    counted = Counter(osm_brand_group(row["OSM브랜드"], row["리테일러"], prefix) for row in rows if row["flow"] == "osm")
+    for group in BRAND_GROUPS:
+        if counted[group] != by_brand[group]["candidate_rows"]:
+            problems.append(f"osm.json counts_by_brand {group} candidate_rows {by_brand[group]['candidate_rows']} != rows.csv OSM 행 {counted[group]}(OSM브랜드)")
     return problems
 
 

@@ -155,6 +155,105 @@
     }
    },
    "description": "OSM 조회 행, 동일 URL 중복 제외, 첫 화면 주소 제외, 후보. 조회 − 동일 URL − 첫 화면 = 후보"
+  },
+  "counts_by_brand": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "lg",
+    "competitor",
+    "unknown"
+   ],
+   "description": "OSM 조회 단계 행 수를 OSM 브랜드 구분(LG·경쟁사·브랜드 미확인)별로. 구분을 더하면 counts다(2026-12-03부터, 없으면 이전 묶음).",
+   "properties": {
+    "lg": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "query_rows",
+      "same_url_excluded",
+      "home_excluded",
+      "candidate_rows"
+     ],
+     "properties": {
+      "query_rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "same_url_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "home_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "candidate_rows": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "description": "OSM 조회 행, 동일 URL 중복 제외, 첫 화면 주소 제외, 후보. 조회 − 동일 URL − 첫 화면 = 후보"
+    },
+    "competitor": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "query_rows",
+      "same_url_excluded",
+      "home_excluded",
+      "candidate_rows"
+     ],
+     "properties": {
+      "query_rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "same_url_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "home_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "candidate_rows": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "description": "OSM 조회 행, 동일 URL 중복 제외, 첫 화면 주소 제외, 후보. 조회 − 동일 URL − 첫 화면 = 후보"
+    },
+    "unknown": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "query_rows",
+      "same_url_excluded",
+      "home_excluded",
+      "candidate_rows"
+     ],
+     "properties": {
+      "query_rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "same_url_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "home_excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "candidate_rows": {
+       "type": "integer",
+       "minimum": 0
+      }
+     },
+     "description": "OSM 조회 행, 동일 URL 중복 제외, 첫 화면 주소 제외, 후보. 조회 − 동일 URL − 첫 화면 = 후보"
+    }
+   }
   }
  }
 }

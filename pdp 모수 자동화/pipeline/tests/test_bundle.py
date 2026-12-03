@@ -89,5 +89,48 @@ class Counting(unittest.TestCase):
         self.assertEqual(counts["d_osm_home"]["all"], {"in": 17903, "excluded": 3, "passed": 17900})
 
 
+
+class BrandGroups(unittest.TestCase):
+    PREFIX = {"retailers": ["MOMOSHOP"], "pattern": "^【?\\s*([A-Z]+)"}
+
+    def test_brand_group_reads_lg_like_the_dashboard(self):
+        cases = {"LG": "lg", " lg ": "lg", "LG ELECTRONICS": "lg", "LGE": "lg", "LG-Electronics": "lg", "LGENIUS": "competitor",
+                 "SAMSUNG": "competitor", "GENERICO": "competitor", "": "unknown", "  ": "unknown", None: "unknown"}
+        for brand, group in cases.items():
+            self.assertEqual(bundle.brand_group(brand), group, brand)
+
+    def test_osm_brand_uses_leading_word_for_prefix_retailers(self):
+        self.assertEqual(bundle.osm_brand_group("【LG 樂金】", "MOMOSHOP", self.PREFIX), "lg")
+        self.assertEqual(bundle.osm_brand_group("【LG 樂金】", "OTTO", self.PREFIX), "competitor")
+        self.assertEqual(bundle.osm_brand_group("SANLUX 台灣三洋", "MOMOSHOP", self.PREFIX), "competitor")
+
+    def test_checks_by_brand_add_up(self):
+        def branded(brand, **fields):
+            return {**row(**fields), "브랜드": brand, "제외단계": "①브랜드" if fields.get("excluded_at") == "d_brand" else "④중복"}
+        rows = [branded("LG"), branded("LG", excluded_at="d_duplicate"), branded("SAMSUNG", excluded_at="d_brand"),
+                branded("", excluded_at="d_brand"), branded("Bosch", kept_by="d_ey_exception", check="true")]
+        checks = bundle.make_checks(FLOW, rows, "x")
+        by = checks["by_brand"]
+        self.assertEqual({group: by[group]["rows"] for group in bundle.BRAND_GROUPS}, {"lg": 2, "competitor": 2, "unknown": 1})
+        self.assertEqual((by["lg"]["included"], by["lg"]["excluded_by_step"]["d_duplicate"]), (1, 1))
+        self.assertEqual((by["competitor"]["excluded_by_step"]["d_brand"], by["competitor"]["kept_by_step"]["d_ey_exception"], by["competitor"]["check_needed"]), (1, 1, 1))
+        for key in ("rows", "included", "excluded", "check_needed"):
+            self.assertEqual(sum(by[group][key] for group in bundle.BRAND_GROUPS), checks[key]["all"], key)
+
+    def test_osm_brand_counts_must_add_up_and_match_rows(self):
+        counts = {"query_rows": 10, "same_url_excluded": 5, "home_excluded": 1, "candidate_rows": 4}
+        by_brand = {"lg": {"query_rows": 4, "same_url_excluded": 2, "home_excluded": 0, "candidate_rows": 2},
+                    "competitor": {"query_rows": 6, "same_url_excluded": 3, "home_excluded": 1, "candidate_rows": 2},
+                    "unknown": {"query_rows": 0, "same_url_excluded": 0, "home_excluded": 0, "candidate_rows": 0}}
+        rows = [{"flow": "osm", "OSM브랜드": brand, "리테일러": retailer} for brand, retailer in
+                (("LG", "OTTO"), ("【LG 樂金】", "MOMOSHOP"), ("SAMSUNG", "OTTO"), ("HAIER", "OTTO"))] + [{"flow": "search", "OSM브랜드": "", "리테일러": "X"}]
+        self.assertEqual(bundle.osm_brand_problems({"counts": counts}, rows, self.PREFIX), [])  # 이전 묶음: 나눔 없음
+        self.assertEqual(bundle.osm_brand_problems({"counts": counts, "counts_by_brand": by_brand}, rows, self.PREFIX), [])
+        by_brand["lg"]["candidate_rows"], by_brand["lg"]["home_excluded"] = 3, -1
+        problems = bundle.osm_brand_problems({"counts": counts, "counts_by_brand": by_brand}, rows, self.PREFIX)
+        self.assertIn("osm.json counts_by_brand lg candidate_rows 3 != rows.csv OSM 행 2(OSM브랜드)", problems)
+        self.assertIn("osm.json counts_by_brand candidate_rows: 구분을 더한 값이 counts와 다름", problems)
+
+
 if __name__ == "__main__":
     unittest.main()

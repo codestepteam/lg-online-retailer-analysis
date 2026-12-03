@@ -15,8 +15,8 @@
 | `rules.json` | 그달 규칙 값(브랜드·제품군·키워드·페이지·판매자·중복·검색·OSM 조회 설정·수동 보정 M1~, `bundle/rules_export.py`가 회차 config에서 만든다). 단계의 `rules`가 JSON 포인터로 가리킨다 | `schema/rules.schema.json` |
 | `rows.csv` | 모수 내부판 전체 행(28열) + 추가 6열(아래). EY 공유본 형식은 그대로 둔다 | `schema/rows.schema.json`(한 행) |
 | `terms.csv` | 그달 검색어(제외한 검색어는 `excluded=true`) | `schema/terms.schema.json`(한 행) |
-| `osm.json` | 기준일 선정 기준(`selection`: 조회 기간, 백분위, 최소 비율, 최소 수집일, 출처 표, 동일 URL에서 남기는 순서), 리테일러별 요청·선정 기준일(`retailers`), OSM 조회 단계 행 수(`counts`) | `schema/osm.schema.json` |
-| `checks.json` | 대조값: 전체·포함·제외·확인 필요, 단계별 제외 수, `kept_by`·`corrected_by` 수, 제외단계 값별 수, `rows.csv` sha256(모두 전체/osm/search) | `schema/checks.schema.json` |
+| `osm.json` | 기준일 선정 기준(`selection`: 조회 기간, 백분위, 최소 비율, 최소 수집일, 출처 표, 동일 URL에서 남기는 순서), 리테일러별 요청·선정 기준일(`retailers`), OSM 조회 단계 행 수(`counts`)와 그 OSM 브랜드 구분별 값(`counts_by_brand`: `lg`·`competitor`·`unknown`, 더하면 `counts`, S1a 기준일 보고에 브랜드 구분 표가 있을 때만) | `schema/osm.schema.json` |
+| `checks.json` | 대조값: 전체·포함·제외·확인 필요, 단계별 제외 수, `kept_by`·`corrected_by` 수, 제외단계 값별 수, `rows.csv` sha256(모두 전체/osm/search), 브랜드 구분별 값(`by_brand`: `lg`·`competitor`·`unknown`마다 행·포함·제외·확인 필요·단계별 제외·예외로 남김) | `schema/checks.schema.json` |
 
 ## 위치와 적재
 
@@ -86,6 +86,7 @@ python -m pipeline.operations import-pdp-candidate-bundle --month YYYY-MM [--app
 | 수동 보정 | `corrected_by`가 빈 값이 아닌 행 수(`count_source: corrected`) |
 | 제외 확정·최종 모수 | `excluded_at`이 빈 값이 아닌 행 / 빈 행 |
 | OSM 조회 단계 | `osm.json` counts: 조회 = `query_rows`, 동일 URL 제외 = `same_url_excluded`, 첫 화면 대상 = 조회 − 동일 URL, 첫 화면 제외 = `home_excluded` |
+| 브랜드 구분 | 행의 `브랜드`를 앞뒤 공백을 빼고 대문자로 바꿔, 비었으면 `unknown`(브랜드 미확인), `LG`·`LGE`로 시작하고 바로 뒤에 영문·숫자가 없으면 `lg`, 그 밖은 `competitor`(`bundle.brand_group`, `lg-pipeline` 대시보드 LG·경쟁사 구분과 같은 식). 위 숫자를 그 구분의 행만으로 센다. OSM 조회 단계는 audit 행의 OSM 브랜드(`BRAND`, `osm_brand_prefix` 리테일러는 맨 앞 영문 단어)로 나눈 `counts_by_brand`를 쓰므로, OSM 후보 다음 단계부터 쓰는 판정 `브랜드`와 몇 행 다를 수 있다(OSM은 LG인데 판정 브랜드가 다른 행). 검사는 구분별 OSM 후보 수가 `rows.csv` OSM 행의 `OSM브랜드` 구분과 같은지 본다 |
 
 ## 단계 그림
 

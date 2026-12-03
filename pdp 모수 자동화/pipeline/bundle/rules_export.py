@@ -257,8 +257,33 @@ def parse_osm_report(path: Path) -> dict:
         raise RulesExportError(f'osm_date_report.md: header says {count} retailers, table has {len(rows)}')
     if sum(r['audit_rows'] for r in rows) != audit or sum(r['candidate_rows'] for r in rows) != candidates:
         raise RulesExportError('osm_date_report.md: table rows do not add up to the header totals')
-    return {'audit_rows': audit, 'candidate_rows': candidates, 'home_rows': home, 'dropped_rows': audit - candidates - home,
-            'retailers': rows}
+    out = {'audit_rows': audit, 'candidate_rows': candidates, 'home_rows': home, 'dropped_rows': audit - candidates - home,
+           'retailers': rows}
+    brands = parse_osm_brand_section(text)
+    if brands:
+        for key, total in (('audit_rows', audit), ('dropped_rows', out['dropped_rows']), ('home_rows', home), ('candidate_rows', candidates)):
+            if sum(numbers[key] for numbers in brands.values()) != total:
+                raise RulesExportError(f'osm_date_report.md: brand rows do not add up to the totals ({key})')
+        out['brands'] = brands
+    return out
+
+
+BRAND_SECTION = '## 브랜드 구분별 행 수'
+BRAND_LABELS = {'LG': 'lg', '경쟁사': 'competitor', '브랜드 미확인': 'unknown'}
+
+
+def parse_osm_brand_section(text: str) -> dict | None:
+    """S1a가 audit에서 센 브랜드 구분별 행 수(2026-12-03부터). 없으면 None(이전 보고)."""
+    if BRAND_SECTION not in text:
+        return None
+    out = {}
+    for line in text.split(BRAND_SECTION, 1)[1].splitlines():
+        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        if len(cells) == 5 and cells[0] in BRAND_LABELS:
+            out[BRAND_LABELS[cells[0]]] = dict(zip(('audit_rows', 'dropped_rows', 'home_rows', 'candidate_rows'), (int(c.replace(',', '')) for c in cells[1:])))
+    if sorted(out) != sorted(BRAND_LABELS.values()):
+        raise RulesExportError(f'osm_date_report.md: {BRAND_SECTION} needs rows for LG, 경쟁사, 브랜드 미확인')
+    return out
 
 
 def _split_top(text: str) -> list[str]:
@@ -365,5 +390,8 @@ def build(config_dir, *, month: str, analysis_commit: str, osm_report, osm_sql, 
     osm = {'schema_version': 1, 'month': month, 'selection': parse_osm_sql(Path(osm_sql)), 'retailers': report['retailers'],
            'counts': {'query_rows': report['audit_rows'], 'same_url_excluded': report['dropped_rows'], 'home_excluded': report['home_rows'],
                       'candidate_rows': report['candidate_rows']}}
+    if report.get('brands'):
+        osm['counts_by_brand'] = {group: {'query_rows': n['audit_rows'], 'same_url_excluded': n['dropped_rows'], 'home_excluded': n['home_rows'],
+                                          'candidate_rows': n['candidate_rows']} for group, n in report['brands'].items()}
     term_rows = [{name: '' if term.get(name) is None else str(term.get(name, '')) for name in TERM_COLUMNS} for term in terms]
     return rules, osm, term_rows

@@ -13,6 +13,7 @@ from collections import Counter
 from datetime import date, timedelta
 from pathlib import Path
 
+from bundle.bundle import BRAND_GROUPS, osm_brand_group
 from common import ConfigError, RunPaths, call_preview, get_logger, load_config, new_parser, read_csv, write_csv
 
 RENDER_CODE = """
@@ -236,7 +237,26 @@ def to_candidates(audit, settings):
     return candidates, home_rows
 
 
-def render_date_report(audit, candidates, home_rows, targets, needs_check_prefix):
+BRAND_LABELS = {"lg": "LG", "competitor": "경쟁사", "unknown": "브랜드 미확인"}
+
+
+def brand_counts(audit, settings, prefix):
+    """audit 행을 OSM 브랜드 구분(LG·경쟁사·브랜드 미확인)별로: 조회, 동일 URL 제외(대표 행이 아님), 사이트 첫 화면 제외, 후보.
+    to_candidates와 같은 조건으로 센다. 묶음 osm.json counts_by_brand가 된다."""
+    out = {group: Counter() for group in BRAND_GROUPS}
+    for row in audit:
+        numbers = out[osm_brand_group(cell(row.get("BRAND")), row["RTLR_NAME"], prefix)]
+        numbers["audit"] += 1
+        if row["RESULT_STATUS"] != settings["keep_status"] or not cell(row["RAW_URL"]):
+            numbers["dropped"] += 1
+        elif re.search(settings["home_url_pattern"], row["RAW_URL"].strip()):
+            numbers["home"] += 1
+        else:
+            numbers["candidates"] += 1
+    return out
+
+
+def render_date_report(audit, candidates, home_rows, targets, needs_check_prefix, brands=None):
     """리테일러별 선정 기준일과 사유. 결과가 한 줄도 없는 곳도 빠뜨리지 않고 확인 필요로 적는다."""
     first, audit_counts = {}, Counter()
     for row in audit:
@@ -256,6 +276,10 @@ def render_date_report(audit, candidates, home_rows, targets, needs_check_prefix
              f"- `{needs_check_prefix}` {len(flagged)}곳" + (": " + ", ".join(f"{line[0]} {line[1]}" for line in flagged) if flagged else ""), "",
              "| 국가 | 리테일러 | 요청 기준일 | 선정 기준일 | 며칠 전 | 선정 사유 | audit 행 | 후보 행 |", "| --- | --- | --- | --- | ---: | --- | ---: | ---: |"]
     lines += ["| " + " | ".join(str(value) for value in line) + " |" for line in table]
+    if brands is not None:
+        lines += ["", "## 브랜드 구분별 행 수", "", "OSM 브랜드 기준(대문자 LG·LGE로 시작하면 LG, 빈 값은 브랜드 미확인). 동일 URL 제외는 대표 행이 아닌 행이다.", "",
+                  "| 브랜드 구분 | audit 행 | 동일 URL 제외 | 첫 화면 제외 | 후보 행 |", "| --- | ---: | ---: | ---: | ---: |"]
+        lines += [f"| {BRAND_LABELS[group]} | {brands[group]['audit']} | {brands[group]['dropped']} | {brands[group]['home']} | {brands[group]['candidates']} |" for group in BRAND_GROUPS]
     return "\n".join(lines) + "\n"
 
 
@@ -266,7 +290,9 @@ def convert(run, audit_path, overwrite=False):
     candidates, home_rows = to_candidates(audit, settings)
     folder = run.sub("candidates")
     write_csv(folder / "osm_candidates.csv", settings["columns"], candidates, overwrite=overwrite)
-    (folder / "osm_date_report.md").write_text(render_date_report(audit, candidates, home_rows, console_targets(run), settings["needs_check_prefix"]), encoding="utf-8")
+    prefix = load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")
+    report = render_date_report(audit, candidates, home_rows, console_targets(run), settings["needs_check_prefix"], brand_counts(audit, settings, prefix))
+    (folder / "osm_date_report.md").write_text(report, encoding="utf-8")
     return len(audit), len(candidates), home_rows
 
 

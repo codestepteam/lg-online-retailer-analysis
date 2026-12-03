@@ -9,6 +9,7 @@ from unittest import mock
 
 import common
 import s1a_osm as s1a
+from bundle import rules_export
 
 RUN = common.RunPaths("2026-11")
 END_DATE = "2026-11-08"
@@ -110,6 +111,29 @@ class Conversion(unittest.TestCase):
         text = s1a.render_date_report(rows, self.convert(*rows)[0], 0, targets, self.settings["needs_check_prefix"])
         self.assertIn("`확인 필요` 2곳: Canada COSTCO, Chile FALABELLA", text)
         self.assertIn("확인 필요 · 결과 행 없음", text)
+
+    def test_date_report_counts_brand_groups_like_the_conversion(self):
+        prefix = common.load_config(RUN, "retailer_rules")["common"]["osm_brand_prefix"]
+        rows = [audit_row(BRAND="LG"), audit_row(BRAND="LG", RESULT_STATUS="제외"), audit_row(BRAND="Samsung"),
+                audit_row(BRAND="Samsung", RAW_URL="https://ao.com/"), audit_row(BRAND="【LG 樂金】", CNTRY="Taiwan", RTLR_NAME="MOMOSHOP"),
+                audit_row(BRAND=None, RESULT_STATUS="제외")]
+        candidates, home = self.convert(*rows)
+        counts = s1a.brand_counts(rows, self.settings, prefix)
+        self.assertEqual(dict(counts["lg"]), {"audit": 3, "dropped": 1, "candidates": 2})
+        self.assertEqual(dict(counts["competitor"]), {"audit": 2, "home": 1, "candidates": 1})
+        self.assertEqual(dict(counts["unknown"]), {"audit": 1, "dropped": 1})
+        targets = [{"country": "Germany", "retailer": "OTTO"}, {"country": "Taiwan", "retailer": "MOMOSHOP"}]
+        text = s1a.render_date_report(rows, candidates, home, targets, self.settings["needs_check_prefix"], counts)
+        path = Path(tempfile.mkdtemp()) / "osm_date_report.md"
+        self.addCleanup(shutil.rmtree, path.parent)
+        path.write_text(text, encoding="utf-8")
+        report = rules_export.parse_osm_report(path)
+        self.assertEqual(report["brands"]["lg"], {"audit_rows": 3, "dropped_rows": 1, "home_rows": 0, "candidate_rows": 2})
+        self.assertEqual(report["brands"]["unknown"], {"audit_rows": 1, "dropped_rows": 1, "home_rows": 0, "candidate_rows": 0})
+
+    def test_report_without_brand_section_still_reads(self):
+        report = rules_export.parse_osm_report(RUN.sub("candidates") / "osm_date_report.md")
+        self.assertNotIn("brands", report)
 
 
 class RealConfig(unittest.TestCase):

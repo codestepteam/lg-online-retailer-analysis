@@ -750,6 +750,8 @@ D153, D154, D156, D157의 자동 결과 바꾸기는 `s1b`를 그 리테일러�
 
 **D188 (2026-12-02):** 사용자 지시: **PDP 모수 묶음은 GCS에 올리고 `lg-pipeline`은 GCS에서 읽는다.** 위치는 `gs://lg-content-capture-20260909-assets/pipeline/pdp-candidate-bundles/{YYYY-MM}/` 바로 아래 7개 파일(원래 이름, 같은 달은 덮어씀, `manifest.json` 마지막, 올린 뒤 sha256 대조). `run.py bundle`이 검사 통과 뒤 올리고, 이미 만든 폴더는 `run.py bundle-upload`로 올린다. `runs/{YYYY-MM}/bundle/`은 로컬 작업 산출물(Git 제외)이다. D187의 "묶음 위치는 `runs/{YYYY-MM}/bundle/`"과 `lg-pipeline`이 로컬 폴더를 읽는 방식은 이 결정으로 바뀐다. 이유: 이 프로젝트의 다른 입력·산출물이 모두 GCS에 있고, 다른 저장소의 로컬 폴더를 경로로 넘기는 방식은 VM에서 동작하지 않는다. 미정: LG GCP에 보여 줄지. 11월 묶음(예전 설정으로 만든 예외)은 `bundle-upload`로 2026-12-02 올렸다.
 
+**D189 (2026-12-03):** 사용자 요청("전체적으로 흘러가는 과정에 숫자를 보여주는데, lg와 경쟁사 숫자도 구분해서 나와야 해", "`lg-online-retailer-analysis`도 수정해서 진짜로 이 값이 나오게 해야해"): **PDP 모수 묶음은 LG·경쟁사·브랜드 미확인 구분별 숫자도 내보낸다.** `checks.json` `by_brand`(행 `브랜드` 기준 대조값)와 `osm.json` `counts_by_brand`(OSM 조회 단계, audit의 OSM 브랜드 기준)이며, 구분 식은 `bundle.brand_group`(빈 값 미확인, 대문자 `LG`·`LGE` 뒤에 영문·숫자가 바로 오지 않으면 LG, 나머지 경쟁사; `lg-pipeline` LGEVAL-016과 같음). OSM 구분은 S1a가 audit에서 세어 `osm_date_report.md`의 "브랜드 구분별 행 수" 표로 남기고 `rules_export`가 옮긴다. audit(`osm_audit.jsonl`)는 Git 제외라 이미 수집한 달은 그 파일이 있는 맥에서 `run.py s1a --month YYYY-MM --from-audit runs/YYYY-MM/candidates/osm_audit.jsonl --force` 뒤 묶음을 다시 만들어야 OSM 조회 단계가 나뉜다. 둘 다 없는 이전 묶음도 그대로 읽힌다. 형식은 `pdp 모수 자동화/pipeline/bundle/README.md`.
+
 ## 이번 문서 정리에서 채택한 방법
 
 ### 2026-09-25 설명 방식에 대한 사용자 결정

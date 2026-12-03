@@ -180,6 +180,150 @@
     "type": "integer",
     "minimum": 0
    }
+  },
+  "by_brand": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": [
+    "lg",
+    "competitor",
+    "unknown"
+   ],
+   "description": "rows.csv 브랜드 열의 구분(LG·경쟁사·브랜드 미확인)별 대조값(2026-12-03부터, 없으면 이전 묶음).",
+   "properties": {
+    "lg": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "rows",
+      "included",
+      "excluded",
+      "check_needed",
+      "excluded_by_step",
+      "kept_by_step"
+     ],
+     "properties": {
+      "rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "included": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "check_needed": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "kept_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      }
+     }
+    },
+    "competitor": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "rows",
+      "included",
+      "excluded",
+      "check_needed",
+      "excluded_by_step",
+      "kept_by_step"
+     ],
+     "properties": {
+      "rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "included": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "check_needed": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "kept_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      }
+     }
+    },
+    "unknown": {
+     "type": "object",
+     "additionalProperties": false,
+     "required": [
+      "rows",
+      "included",
+      "excluded",
+      "check_needed",
+      "excluded_by_step",
+      "kept_by_step"
+     ],
+     "properties": {
+      "rows": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "included": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "check_needed": {
+       "type": "integer",
+       "minimum": 0
+      },
+      "excluded_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      },
+      "kept_by_step": {
+       "type": "object",
+       "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+       }
+      }
+     }
+    }
+   }
   }
  }
 }
