@@ -55,9 +55,11 @@ python -m pipeline.operations import-pdp-candidate-bundle --month YYYY-MM [--app
 | `rules` | `rules.json#/…`, `osm.json#/…` JSON 포인터, `terms.csv` |
 | `count_source` | `rows`(행에서 셈), `osm`(`osm.json` counts의 `osm_count`), `kept`, `check_needed`, `corrected`, `none` |
 | `code` | 판정 코드 위치(참고) |
+| `method` | 선택. 판단 단계의 판정 방법(무엇을 보고 어떤 규칙으로 판정하는지), 한 줄씩. 화면 패널 맨 위에 "판정 방법"으로 나온다 |
+| `handoff` | 선택. 그 단계에서 다음 단계로 넘기는 자료(파일과 열), 한 줄씩. 화면 패널 맨 위에 "넘기는 자료"로 나온다 |
 | `refs` | 선택. 판정 근거 결정 번호(`docs/DECISIONS.md`의 `D…`). 화면에 그리지 않는다 |
 
-화면 문구(`name`, `summary`, `note`, `exclusion.name`, `checks[].name`)는 화면 패널에 그대로 나오므로 한 줄 명사구로 쓰고 결정 번호·두레이 번호·내력은 넣지 않는다(결정 번호는 `refs`). `lg-pipeline` `dashboard/src/i18n/locales/ko.json`의 `pdpFlow.node.*`·`pdpFlow.desc.*`에서 온 문구는 그대로 둔다.
+화면 문구(`name`, `summary`, `note`, `exclusion.name`, `checks[].name`, `method`, `handoff`)는 화면 패널에 그대로 나오므로 한 줄 명사구로 쓰고 결정 번호·두레이 번호·내력은 넣지 않는다(결정 번호는 `refs`). `lg-pipeline` `dashboard/src/i18n/locales/ko.json`의 `pdpFlow.node.*`·`pdpFlow.desc.*`에서 온 문구는 그대로 둔다.
 
 `exclusion`은 본선 단계에만 둔다. 곁가지(`parent`)로 빠지는 행도 `excluded_at`은 본선 부모다(예: 판매자 미확인 → 예외 규칙 해당 → 제외는 `d_seller_known`).
 

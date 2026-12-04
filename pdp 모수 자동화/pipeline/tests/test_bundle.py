@@ -59,7 +59,7 @@ class ScreenText(unittest.TestCase):
     def test_screen_text_has_no_decision_numbers(self):
         """화면 패널 문구에는 결정 번호·두레이 번호·'칸'을 넣지 않는다(결정 번호는 refs)."""
         for step in FLOW["steps"]:
-            texts = [step["name"], step["summary"], step.get("note", ""), (step.get("exclusion") or {}).get("name", "")] + [check["name"] for check in step.get("checks", [])]
+            texts = [step["name"], step["summary"], step.get("note", ""), (step.get("exclusion") or {}).get("name", "")] + [check["name"] for check in step.get("checks", [])] + step.get("method", []) + step.get("handoff", [])
             for text in texts:
                 self.assertNotRegex(text, r"D\d{3}|#\d|칸", step["id"])
 

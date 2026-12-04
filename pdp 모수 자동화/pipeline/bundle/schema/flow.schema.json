@@ -83,6 +83,18 @@
       "type": "string",
       "minLength": 1
      },
+     "method": {
+      "type": "array",
+      "minItems": 1,
+      "description": "선택. 판단 단계의 판정 방법(무엇을 보고 어떤 규칙으로 판정하는지), 한 줄씩. 화면 패널 맨 위에 나온다",
+      "items": {"type": "string", "minLength": 1}
+     },
+     "handoff": {
+      "type": "array",
+      "minItems": 1,
+      "description": "선택. 이 단계에서 다음 단계로 넘기는 자료(파일과 열), 한 줄씩. 화면 패널 맨 위에 나온다",
+      "items": {"type": "string", "minLength": 1}
+     },
      "note": {
       "type": "string"
      },
