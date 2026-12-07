@@ -1,7 +1,7 @@
 """S1b 검색 후보 수집(OSM에 없는 12곳).
 
 세 가지 실행이 있다. 모두 --dry-run이 기본이고 --run을 줘야 Zyte를 부른다.
-- 인자 없음: 본 수집. candidates/search_cards.csv(14열), search_reconcile.csv(27열)를 만든다.
+- 인자 없음: 본 수집. candidates/search_cards.csv(15열), search_reconcile.csv(27열)를 만든다.
 - --retailer '국가|리테일러': 본 수집을 한 곳만 한다. 두 후보 파일에서 그 곳 행만 새로 바꾸고 다른 곳 행은 둔다(2026-11-23 사용자 요청).
   --rows 379,380을 더하면 그 곳 안에서도 이 엑셀행번호만 받고 바꾼다(D177, 2026-11-25 Cairo Sales 막힌 검색어 5개). 이미 있는 행이라 --force가 필요하다.
 - --sample: 시험 수집. 곳마다 검색어 1개 × 앞 2페이지만 받아 10월과 비교한다. 후보 파일은 만들지 않는다.
@@ -32,7 +32,10 @@ COMMAND = "uv run --python 3.12 --with-requirements pipeline/requirements.txt py
 COLLECT_COMMAND = "uv run --python 3.12 --with-requirements pipeline/requirements.txt python pipeline/run.py s1b --month {month}{flag} --run"
 PAGES_NAME, SAMPLE_PAGES_NAME, SAMPLE_REPORT = "search_pages.jsonl", "search_sample_pages.jsonl", "search_sample.md"
 CARDS_NAME, RECONCILE_NAME = "search_cards.csv", "search_reconcile.csv"
-CARD_COLUMNS = ("엑셀행번호", "국가", "리테일러", "F열제품군", "J열검색어", "최종검색결과URL", "페이지번호", "카드순번", "상품명", "카드PDP링크", "광고여부", "표시된전체수", "수집시각", "접속국가")
+# 카드에서확인되는브랜드: 카드에 브랜드 값이 따로 있는 곳만 parser.brand로 읽는다(2026-12 회차부터 페루 Falabella, 이집트 Cairo Sales, UAE Sharaf DG, D191).
+# 다른 곳과 그 전 회차 파일은 빈 값이다. 맨 뒤에 붙여 이전 14열 파일과 앞 열 순서가 같다.
+CARD_BRAND = "카드에서확인되는브랜드"
+CARD_COLUMNS = ("엑셀행번호", "국가", "리테일러", "F열제품군", "J열검색어", "최종검색결과URL", "페이지번호", "카드순번", "상품명", "카드PDP링크", "광고여부", "표시된전체수", "수집시각", "접속국가", CARD_BRAND)
 RECONCILE_COLUMNS = ("엑셀행번호", "국가", "리테일러", "F열제품군", "J열검색어", "최초표시전체수", "최종표시전체수", "페이지별표시수변화", "상한", "최종저장카드수", "광고카드수", "광고표시없음카드수", "수집원본카드수",
                      "확인페이지수", "최종출력마지막페이지", "완료구분", "대조결과", "최종검색결과URL", "접속국가", "접속근거", "비고", "근거", "재시도확인시각", "재시도접속근거", "재시도확인주소", "재시도범위", "재시도시_개별검색어제출")
 MANUAL = "manual"
@@ -210,6 +213,18 @@ def card_link(card, name_element, parser, base_url):
     return ""
 
 
+def card_brand(card, rule):
+    """카드 안의 브랜드 값. rule은 parser.brand: css(카드 안 요소)와 attr(없으면 보이는 글자).
+    예: Falabella 보이는 브랜드 줄 b.pod-title, Cairo Sales 로고 그림 .m-logo img의 title, Sharaf DG 링크 a.product-link의 data-brand.
+    rule이 없거나 요소, 값이 없으면 ""(Sharaf DG 광고 카드는 data-brand가 비어 있다)."""
+    if not rule:
+        return ""
+    found = card.select_one(rule["css"])
+    if found is None:
+        return ""
+    return tidy(found.get(rule["attr"], "") or "") if rule.get("attr") else text_of(found)
+
+
 def card_ad(card, rule):
     """10월과 같은 세 값: 예 / 아니오(사이트가 광고 아님을 밝힘) / 표시 없음."""
     if "attr" in rule:
@@ -243,7 +258,7 @@ def parse_page(html, parser, base_url, page):
     cards = []
     for card in soup.select(parser["cards"]):
         name, name_element = card_name(card, parser)
-        cards.append({"name": name, "link": card_link(card, name_element, parser, base_url), "ad": card_ad(card, parser["ad"])})
+        cards.append({"name": name, "link": card_link(card, name_element, parser, base_url), "ad": card_ad(card, parser["ad"]), "brand": card_brand(card, parser.get("brand"))})
     display, total = read_total(soup, parser["total"])
     zero = parser.get("zero")
     is_zero = bool(zero) and not cards and any(re.search(zero["regex"], text_of(element)) for element in soup.select(zero["css"]))
@@ -429,7 +444,8 @@ def judge_outcome(outcome, limit):
 def card_rows(outcome):
     term, retailer = outcome["term"], outcome["retailer"]
     return [{"엑셀행번호": term["excel_row"], "국가": term["country"], "리테일러": term["retailer"], "F열제품군": term["category"], "J열검색어": term["keyword"], "최종검색결과URL": card["final_url"], "페이지번호": card["page"],
-             "카드순번": number, "상품명": card["name"], "카드PDP링크": card["link"], "광고여부": card["ad"], "표시된전체수": card["total_display"], "수집시각": card["collected_at"], "접속국가": retailer["country"]}
+             "카드순번": number, "상품명": card["name"], "카드PDP링크": card["link"], "광고여부": card["ad"], "표시된전체수": card["total_display"], "수집시각": card["collected_at"], "접속국가": retailer["country"],
+             CARD_BRAND: card.get("brand", "")}
             for number, card in enumerate(outcome["cards"], 1)]
 
 
@@ -684,7 +700,8 @@ def merge_rows(path, columns, new_rows, key, overwrite, rows=None):
     old = read_csv(path)[1] if path.exists() else []
     if any(is_target(row, key, rows) for row in old) and not overwrite:
         raise FileExistsError(f"{path}에 이미 {key} 행이 있습니다. 다시 받으려면 --force")
-    kept = [row for row in old if not is_target(row, key, rows)]
+    # 카드에서확인되는브랜드 열이 생기기 전(14열) 파일을 이어 받을 때는 없는 열을 빈 값으로 채운다. 모르는 열이 있으면 write_csv가 멈춘다.
+    kept = [{**{name: "" for name in columns if name not in row}, **row} for row in old if not is_target(row, key, rows)]
     write_csv(path, columns, kept + new_rows, overwrite=True)
 
 

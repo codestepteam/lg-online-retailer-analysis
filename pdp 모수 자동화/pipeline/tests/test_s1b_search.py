@@ -293,6 +293,24 @@ class SavedPages(unittest.TestCase):
     def test_last_page_has_no_next(self):
         self.assertFalse(self.parse("Egypt|Cairo Sales", "Egypt_Cairo_Sales_H.html")["has_next"])
 
+    def test_december_card_brand(self):
+        """D191: 12월 설정의 parser.brand로 세 곳 카드 브랜드를 읽는다. 저장 화면 카드는 모두 값이 있다."""
+        december = common.load_config(common.RunPaths("2026-12"), "search_urls")["retailers"]
+        expected = {("Peru|FALABELLA", "Peru_FALABELLA_B0.html"): (48, "Electrolux"), ("UAE|Sharaf DG", "UAE_Sharaf_DG_B0.html"): (48, "Midea"),
+                    ("Egypt|Cairo Sales", "Egypt_Cairo_Sales_H.html"): (2, "Hisense")}
+        for (key, name), (count, first) in expected.items():
+            with self.subTest(key):
+                html = (HTML_FOLDER / name).read_text(encoding="utf-8")
+                cards = s1b.parse_page(html, december[key]["parser"], "https://example.test/", 1)["cards"]
+                self.assertEqual((len(cards), cards[0]["brand"]), (count, first))
+                self.assertTrue(all(card["brand"] for card in cards))
+        falabella = s1b.parse_page((HTML_FOLDER / "Peru_FALABELLA_B0.html").read_text(encoding="utf-8"), december["Peru|FALABELLA"]["parser"], "https://example.test/", 1)["cards"][0]
+        self.assertNotIn("Electrolux", falabella["name"])  # 상품명 칸에는 브랜드가 없다
+
+    def test_no_brand_rule_leaves_card_brand_empty(self):
+        cards = self.parse("Portugal|Worten", "Portugal_Worten_B0.html")["cards"]
+        self.assertEqual({card["brand"] for card in cards}, {""})
+
     def test_landing_page_carousels_are_not_counted(self):
         """Appliance Online 분류 첫 화면의 추천 줄은 본 목록이 아니다."""
         self.assertEqual(self.parse("Australia|Appliance Online", "Australia_Appliance_Online_B1.html")["cards"], [])
@@ -416,12 +434,44 @@ class Collect(unittest.TestCase):
         self.assertEqual([row["카드순번"] for row in rows], [1, 2])
         summary = s1b.reconcile_row(outcome, LIMIT)
         self.assertEqual(tuple(summary), s1b.RECONCILE_COLUMNS)
-        self.assertEqual((len(s1b.CARD_COLUMNS), len(s1b.RECONCILE_COLUMNS)), (14, 27))
+        self.assertEqual((len(s1b.CARD_COLUMNS), len(s1b.RECONCILE_COLUMNS)), (15, 27))
         self.assertEqual(summary["접속근거"], "Zyte geolocation=PT")
         self.assertEqual((summary["최종저장카드수"], summary["대조결과"]), (2, "표시 수와 실제 카드 수 일치"))
 
     def test_columns_cover_what_s2_reads(self):
         self.assertLessEqual({"국가", "리테일러", "F열제품군", "상품명", "카드PDP링크", "수집시각", "J열검색어", "엑셀행번호", "광고여부"}, set(s1b.CARD_COLUMNS))
+
+
+class CardBrand(unittest.TestCase):
+    def card(self, html):
+        from bs4 import BeautifulSoup
+        return BeautifulSoup(html, "lxml").select_one("li")
+
+    def test_attribute_and_text(self):
+        card = self.card('<li><div class="m-logo"><img title=" Gorenje "></div><a class="product-link" data-brand="LG">x</a><b class="pod-title">SAMSUNG</b></li>')
+        self.assertEqual(s1b.card_brand(card, {"css": ".m-logo img", "attr": "title"}), "Gorenje")
+        self.assertEqual(s1b.card_brand(card, {"css": "a.product-link", "attr": "data-brand"}), "LG")
+        self.assertEqual(s1b.card_brand(card, {"css": "b.pod-title"}), "SAMSUNG")
+
+    def test_missing_rule_element_or_value_is_empty(self):
+        """Sharaf DG 광고 카드는 data-brand가 비어 있다(PLP 원본 기록). 빈 값이면 S2가 상품명과 URL로 찾는다."""
+        card = self.card('<li><a class="product-link paid os" data-brand="">x</a></li>')
+        self.assertEqual(s1b.card_brand(card, {"css": "a.product-link", "attr": "data-brand"}), "")
+        self.assertEqual(s1b.card_brand(card, {"css": ".m-logo img", "attr": "title"}), "")
+        self.assertEqual(s1b.card_brand(card, None), "")
+
+    def test_resume_fills_card_brand_for_old_file(self):
+        """카드에서확인되는브랜드 열이 생기기 전 14열 파일을 한 곳만 다시 받아도 멈추지 않고 빈 값으로 채운다."""
+        old_columns = [name for name in s1b.CARD_COLUMNS if name != s1b.CARD_BRAND]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "search_cards.csv"
+            other = {**{name: "x" for name in old_columns}, "국가": "Peru", "리테일러": "FALABELLA"}
+            common.write_csv(path, old_columns, [other])
+            new = {**{name: "y" for name in s1b.CARD_COLUMNS}, "국가": "UAE", "리테일러": "Sharaf DG"}
+            s1b.merge_rows(path, list(s1b.CARD_COLUMNS), [new], "UAE|Sharaf DG", False)
+            columns, rows = common.read_csv(path)
+            self.assertEqual(columns, list(s1b.CARD_COLUMNS))
+            self.assertEqual([row[s1b.CARD_BRAND] for row in rows], ["", "y"])
 
 
 class ZytePost(unittest.TestCase):

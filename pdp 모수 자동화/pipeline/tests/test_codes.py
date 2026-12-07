@@ -150,6 +150,72 @@ class PageBrandDictionary(unittest.TestCase):
         self.assertEqual(set(codes.extract(rows, lambda _: None, CONFIG)), {"1", "2"})
 
 
+class CardBrandOrder(unittest.TestCase):
+    """브랜드는 페이지 값 → 카드에서확인되는브랜드 → 상품명 → URL 순서(D191). 카드 값은 페이지 값과 같은 방식으로만 정리한다."""
+
+    def card_run(self, shop, name, card, html=None, url="https://x/1"):
+        country, retailer = shop.split("|")
+        item = {**row(name, country=country, retailer=retailer, url=url), retailers.CARD: card}
+        return codes.extract([item], lambda _: html, CONFIG)["1"]
+
+    def test_page_value_comes_before_card(self):
+        html = '"brandName":"LG" "name":"Modelo","value":"WT13"'
+        self.assertEqual(self.card_run("Peru|FALABELLA", "Lavadora", "SAMSUNG", html)[::2], ("LG", "페이지"))
+
+    def test_card_comes_before_name_in_bundle(self):
+        result = self.card_run("Peru|FALABELLA", "Lavadora Carga Superior 13kg WT13BVTB + Plancha Oster", "LG", url="https://x/product/1/Lavadora-WT13BVTB-Plancha-Oster")
+        self.assertEqual(result[::2], ("LG", retailers.CARD))
+
+    def test_card_comes_before_address(self):
+        result = self.card_run("Peru|FALABELLA", "Refrigeradora 300 litros", "Mabe", url="https://x/product/123/Refrigeradora-Samsung-300")
+        self.assertEqual(result[::2], ("MABE", retailers.CARD))
+
+    def test_falabella_category_page_uses_card(self):
+        self.assertEqual(self.card_run("Peru|FALABELLA", "Samsung RF12345", "LG", "<html>list</html>")[::2], ("LG", retailers.CARD))
+
+    def test_sharaf_card_is_tidied_and_uses_alias(self):
+        self.assertEqual(self.card_run("UAE|Sharaf DG", "Black+Decker Iron X123", " Black  and Decker. ")[::2], ("BLACK+DECKER", retailers.CARD))
+        self.assertEqual(self.card_run("UAE|Sharaf DG", "Fridge X123", " sirocco ")[::2], ("SIROCCO", retailers.CARD))
+
+    def test_sharaf_page_value_comes_before_card(self):
+        html = '<meta property="brand" content="Hisense">'
+        self.assertEqual(self.card_run("UAE|Sharaf DG", "Fridge", "Sirocco", html)[::2], ("HISENSE", "페이지"))
+
+    def test_cairo_card_comes_before_name(self):
+        self.assertEqual(self.card_run("Egypt|Cairo Sales", "Hamburg Oven HB-60", "UNI HAMBERG")[::2], ("UNI HAMBERG", retailers.CARD))
+
+    def test_empty_card_keeps_name_rule(self):
+        self.assertEqual(self.card_run("Egypt|Cairo Sales", "ثلاجة سامسونج RT38CG6000B", "")[::2], ("SAMSUNG", "상품명"))
+        self.assertEqual(run("Peru|FALABELLA", "Refrigeradora 300 litros", url="https://x/product/123/Refrigeradora-Samsung-300")[::2], ("SAMSUNG", "URL"))
+
+
+class S5CardBrands(unittest.TestCase):
+    """S5는 search_cards.csv(와 수동 카드 파일)의 카드에서확인되는브랜드를 (리테일러, 카드PDP링크)로 찾아 추출에만 넘긴다."""
+
+    def test_reads_card_files_by_retailer_and_link(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = pathlib.Path(folder)
+            columns = ["리테일러", "카드PDP링크", "상품명", retailers.CARD]
+            common.write_csv(folder / "search_cards.csv", columns, [
+                {"리테일러": "FALABELLA ", "카드PDP링크": "https://f/1", "상품명": "a", retailers.CARD: "  LG  "},
+                {"리테일러": "FALABELLA", "카드PDP링크": "https://f/1", "상품명": "a", retailers.CARD: "SAMSUNG"},
+                {"리테일러": "FALABELLA", "카드PDP링크": "https://f/2", "상품명": "b", retailers.CARD: ""},
+            ])
+            common.write_csv(folder / "search_cards_manual.csv", ["리테일러", "카드PDP링크", "상품명"], [{"리테일러": "FALABELLA", "카드PDP링크": "https://f/3", "상품명": "c"}])
+            self.assertEqual(s5.card_brands(folder), {("FALABELLA", "https://f/1"): "LG"})
+
+    def test_missing_files_give_no_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(s5.card_brands(pathlib.Path(folder)), {})
+
+    def test_search_codes_passes_card_without_touching_rows(self):
+        rows = [{**row("Lavadora 13kg + Plancha Oster", country="Peru", retailer="FALABELLA", url="https://f/1"), "원본URL": "https://f/1", "흐름": "검색"},
+                {**row("Lavadora Samsung", "2", country="Peru", retailer="FALABELLA", url="https://f/2"), "원본URL": "https://f/2", "흐름": "검색"}]
+        found = s5.search_codes(rows, lambda _: None, CONFIG, {("FALABELLA", "https://f/1"): "LG"})
+        self.assertEqual((found["1"][::2], found["2"][::2]), (("LG", retailers.CARD), ("SAMSUNG", "상품명")))
+        self.assertTrue(all(retailers.CARD not in item for item in rows))
+
+
 class S5Wiring(unittest.TestCase):
     """가짜 회차 폴더로 S5 main 전체를 지나가 추출 결과가 내부 CSV·근거 CSV에 들어가는지 본다."""
 

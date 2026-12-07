@@ -28,6 +28,8 @@ BUNDLE_HEAD_WORDS = 8
 BUNDLE_JOINER, PART_KIND = "+", "부품"
 OSM_FLOW, SEARCH_FLOW = "OSM", "검색"
 SUMMARY_COLUMNS = ["흐름", "국가", "리테일러", "전체", BRAND_STAGE, CATEGORY_STAGE, KEYWORD_STAGE, DUPLICATE_STAGE, KEEP, CHECK]
+# 검색 카드에 따로 있는 브랜드 값(S1b search_cards.csv의 카드에서확인되는브랜드 열, D191). 판정 재료로만 쓰고 내부판 열에는 넣지 않는다.
+CARD_BRAND = "카드에서확인되는브랜드"
 JUDGED_ELSEWHERE = ("브랜드", "제품코드", "페이지상태", "실제URL", "판매자", "판매자구분", "판매자근거")
 
 
@@ -256,7 +258,8 @@ def search_rows(path, source_name, rules):
     for row in rows:
         yield {"흐름": SEARCH_FLOW, "출처파일": source_name, "국가": rules.country(row["국가"]), "리테일러": row["리테일러"].strip(), "제품군": rules.search_category(row["F열제품군"]),
                "OSM브랜드": "", "상품명": row["상품명"], "URL": row["카드PDP링크"], "원본URL": row["카드PDP링크"], "기준일": row["수집시각"][:10],
-               "검색어": row["J열검색어"], "엑셀행번호": row["엑셀행번호"], "광고여부": row["광고여부"], "OSM_RK": "", "OSM_SOURCE_TYPE": ""}
+               "검색어": row["J열검색어"], "엑셀행번호": row["엑셀행번호"], "광고여부": row["광고여부"], "OSM_RK": "", "OSM_SOURCE_TYPE": "",
+               CARD_BRAND: " ".join((row.get(CARD_BRAND) or "").split())}  # 11월까지 파일, 수동 카드 파일에는 열이 없다
 
 
 class Verdict(flow_steps.Case):
@@ -294,10 +297,22 @@ def check_search_div(case, rules):
 def check_brand_name(case, rules):
     if case.is_search:
         found = rules.brands_in(f"{case.name} {url_words(case.url)}", case.targets)
-        if not found:
-            case.exclude(BRAND_STAGE, "대상 브랜드 이름 없음(상품명·주소)", "대상 브랜드 이름 없음(상품명·주소)")
-        elif len(found) > 1:
-            case.memo.append("대상 브랜드 여러 개: " + ",".join(found))
+        card = case.row.get(CARD_BRAND, "")
+        on_card = rules.brands_in(card, case.targets) if card else []
+        # D191: 카드 브랜드와 상품명, URL 가운데 하나라도 대상 브랜드면 남긴다. 여기서 놓친 행은 페이지를 열지 않아 되살릴 수 없고,
+        # 잘못 남긴 행은 뒤 단계에서 페이지 브랜드로 다시 빠진다(11월 Cairo Sales 'LG 컴프레서' PENGUIN, PASSAP 13페이지).
+        both = on_card + [brand for brand in found if brand not in on_card]
+        if not both:
+            if card:
+                case.exclude(BRAND_STAGE, f"대상 브랜드 아님(카드 브랜드 {card}, 상품명과 URL에도 없음)", "대상 브랜드 아님(카드 브랜드 {brand}, 상품명과 URL에도 없음)")
+            else:
+                case.exclude(BRAND_STAGE, "대상 브랜드 이름 없음(상품명·주소)", "대상 브랜드 이름 없음(상품명·주소)")
+        elif len(both) > 1:
+            case.memo.append("대상 브랜드 여러 개: " + ",".join(both))
+        elif on_card and not found:
+            case.notes.append(f"대상 브랜드를 카드 브랜드에서 찾음({card}, 상품명과 URL에는 없음)")
+        elif card and not on_card:
+            case.notes.append(f"카드 브랜드 {card}는 대상 아님, 상품명과 URL의 {found[0]}로 남김")
     elif not case.dishwasher_outside:
         brand = brand_prefix(case.row["OSM브랜드"], case.row["리테일러"], rules.common.get("osm_brand_prefix"))
         if not case.targets:
@@ -415,7 +430,7 @@ def judge_all(rows, rules, columns, plan=None):
     judged = []
     for number, (row, case) in enumerate(zip(rows, judge_cases(rows, rules, plan)), start=1):
         status, stage, reason, memo = case.result()
-        item = {**row, "행번호": str(number), "판정": status, "제외단계": stage, "제외사유": reason, "메모": memo,
+        item = {**{name: value for name, value in row.items() if name != CARD_BRAND}, "행번호": str(number), "판정": status, "제외단계": stage, "제외사유": reason, "메모": memo,
                 "페이지확인규칙": rules.page_rule_text.get((row["국가"], row["리테일러"]), ""), **{name: "" for name in JUDGED_ELSEWHERE}}
         if steps:
             flow_steps.blank(item)

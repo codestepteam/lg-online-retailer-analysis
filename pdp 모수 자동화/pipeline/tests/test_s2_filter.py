@@ -48,6 +48,52 @@ class Judge(unittest.TestCase):
         name = "Lodówka Noname używana"
         self.assertEqual(s2.judge(search(상품명=name, URL="https://www.mediaexpert.pl/a"), self.rules)[1], s2.BRAND_STAGE)
 
+    def falabella(self, name, card, url="https://www.falabella.com.pe/falabella-pe/product/1/refrigeradora/1"):
+        return s2.judge(search(국가="Peru", 리테일러="FALABELLA", 제품군="REF", 상품명=name, URL=url, 카드에서확인되는브랜드=card), self.rules)
+
+    def test_card_brand_keeps_row_without_brand_in_name(self):
+        """D191: 11월 Falabella는 상품명 칸에 브랜드가 없어 대상 브랜드 182페이지가 ①에서 빠졌다. 카드 브랜드가 대상이면 남긴다."""
+        status, stage, reason, memo = self.falabella("Refrigeradora 560L All Around Cooling Negra RS57DG4100B4", "SAMSUNG")
+        self.assertEqual((status, stage), (s2.KEEP, ""))
+        self.assertIn("카드 브랜드에서 찾음(SAMSUNG", memo)
+
+    def test_card_brand_not_target_and_nothing_in_name(self):
+        self.assertEqual(self.falabella("Refrigeradora Top Mount 300L RMA300", "Mabe")[:3],
+                         (s2.EXCLUDE, s2.BRAND_STAGE, "대상 브랜드 아님(카드 브랜드 Mabe, 상품명과 URL에도 없음)"))
+
+    def test_name_still_counts_when_card_brand_is_not_target(self):
+        """둘 중 하나라도 대상이면 남긴다. 잘못 남은 행은 뒤에서 페이지 브랜드로 빠진다(11월 Cairo Sales 'LG 컴프레서' PENGUIN)."""
+        status, stage, _, memo = s2.judge(search(국가="Egypt", 리테일러="Cairo Sales", 제품군="REF", 상품명="بنجوين فريزر أفقي",
+                                                 URL="https://cairosales.com/ar/freezers/penguin-chest-freezer-defrost-lg-compressor-317-litre.html", 카드에서확인되는브랜드="PENGUIN"), self.rules)
+        self.assertEqual((status, stage), (s2.KEEP, ""))
+        self.assertIn("카드 브랜드 PENGUIN는 대상 아님", memo)
+
+    def test_card_and_name_disagree_on_target_brands(self):
+        """11월 Falabella: 상품명 끝은 LG, 카드와 상품 페이지는 SAMSUNG. 대상 브랜드가 둘이면 확인 필요."""
+        status, _, _, memo = self.falabella("Lavaseca WD16EGNTS6P 168KG IA Carga Frontal Grafito LG", "SAMSUNG")
+        self.assertEqual(status, s2.CHECK)
+        self.assertIn("대상 브랜드 여러 개: SAMSUNG,LG", memo)
+
+    def test_empty_card_brand_keeps_old_rule(self):
+        """카드 브랜드가 빈 곳(다른 리테일러, Sharaf DG 광고 카드, 11월까지 파일)은 상품명과 URL만 본다."""
+        self.assertEqual(self.falabella("Refrigeradora 560L RS57DG4100B4", "")[:3], (s2.EXCLUDE, s2.BRAND_STAGE, "대상 브랜드 이름 없음(상품명·주소)"))
+        self.assertEqual(s2.judge(search(국가="UAE", 리테일러="Sharaf DG", 제품군="REF", 상품명="Hisesne Side By Side Refrigerator 601L",
+                                         URL="https://uae.sharafdg.com/product/hisesne-rs5p819stc-sbs-refrigerator/", 카드에서확인되는브랜드="Hisense"), self.rules)[:2], (s2.KEEP, ""))
+
+    def test_card_brand_is_not_an_output_column(self):
+        rows = [search(국가="Peru", 리테일러="FALABELLA", 상품명="Refrigeradora RS57", URL="https://www.falabella.com.pe/falabella-pe/product/1/refrigeradora/1", 카드에서확인되는브랜드="SAMSUNG", 원본URL="", 기준일="", 검색어="", 엑셀행번호="",
+                       광고여부="", OSM_RK="", OSM_SOURCE_TYPE="", 출처파일="search_cards.csv")]
+        judged = s2.judge_all(rows, self.rules, common.load_output_spec(RUN).internal_columns)
+        self.assertNotIn(s2.CARD_BRAND, judged[0])
+        self.assertEqual(judged[0]["판정"], s2.KEEP)
+
+    def test_search_rows_without_card_brand_column(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "cards.csv"
+            columns = ["엑셀행번호", "국가", "리테일러", "F열제품군", "J열검색어", "상품명", "카드PDP링크", "광고여부", "수집시각"]
+            common.write_csv(path, columns, [{name: "x" for name in columns}])
+            self.assertEqual(next(s2.search_rows(path, "cards.csv", self.rules))[s2.CARD_BRAND], "")
+
     def test_part_word_in_bundle_is_kept(self):
         """2026-12-01 벨기에 MediaMarkt: '세탁기 + 건조기 + kit de superposition' 묶음이 부품 단어에 걸려 빠졌다. 본 제품 + 부품 꼴은 남긴다(D052)."""
         def judged(name):

@@ -2,6 +2,7 @@
 
 각 함수는 (행 목록, read, words)를 받아 {행번호: (브랜드, 제품코드, 브랜드 찾은곳, 제품코드 찾은곳)}을 돌려준다.
 read(행)은 그 행의 저장 HTML 글자, 페이지가 없으면 None이다. 페이지에서 나온 브랜드를 리테일러 전체의 사전으로 쓰므로 한 곳의 행을 한꺼번에 받는다.
+행에 카드에서확인되는브랜드 값이 있으면(S5가 search_cards.csv에서 붙여 준다, D191) mix_rows·falabella는 페이지 값이 없을 때 상품명보다 먼저 쓴다.
 """
 import html as H
 import json
@@ -11,6 +12,13 @@ import urllib.parse
 from . import cz, mix, pl_pt, title_tokens
 
 PAGE, NAME, URL, NOTHING = "페이지", "상품명", "URL", "없음"
+CARD = "카드에서확인되는브랜드"  # 행의 열 이름이자 브랜드 찾은곳 값(D191)
+
+
+def card_brand(row, alias=None):
+    """검색 카드의 브랜드 값을 페이지 값과 같은 방식(대문자, 공백·끝 마침표 정리)으로 정리하고, 리테일러 별칭표(alias)에 통째로 맞으면 그 이름으로 바꾼다. 없으면 빈 값."""
+    brand = mix.norm_brand(row.get(CARD, ""))
+    return {key.upper(): value for key, value in (alias or {}).items()}.get(brand, brand)
 
 
 def read_all(rows, read):
@@ -214,7 +222,7 @@ def media_expert(rows, read, words):
 
 
 def mix_rows(rows, pages, words, brands, code_of, alias=None):
-    """페이지 값 → 상품명 사전 순서. pages[행번호] = (html, 브랜드, 코드)."""
+    """브랜드는 페이지 값 → 카드에서확인되는브랜드 → 상품명 사전 순서, 제품코드는 페이지 값 → 상품명. pages[행번호] = (html, 브랜드, 코드)."""
     generic, out = words["mix"]["generic"], {}
     for r in rows:
         name, p = r["상품명"], pages.get(r["행번호"])
@@ -225,6 +233,10 @@ def mix_rows(rows, pages, words, brands, code_of, alias=None):
                 b, bs = p[1], PAGE
             if p[2]:
                 c, cs = p[2], PAGE
+        if not b:
+            b = card_brand(r, alias)
+            if b:
+                bs = CARD
         if not b:
             b = mix.brand_from_text(name, brands, generic, alias)
             if b:
@@ -306,6 +318,7 @@ def url_slug(url):
 
 
 def falabella(rows, read, words):
+    """브랜드는 페이지 값 → 카드에서확인되는브랜드 → 상품명 → URL 순서(D191)."""
     generic, stop, bad_model, pages, brands, out = words["mix"]["generic"], words["mix"]["stop"], set(words["bad_model"]), {}, set(words["extra"]), {}
     for number, h in read_all(rows, read).items():
         info = falabella_page(h, bad_model) if h else None
@@ -322,6 +335,10 @@ def falabella(rows, read, words):
                 b, bs = p[1], PAGE
             if p[2]:
                 c, cs = p[2], PAGE
+        if not b:
+            b = card_brand(r, words.get("alias"))
+            if b:
+                bs = CARD
         if not b:
             b = mix.brand_from_text(name, brands, generic)
             if b:

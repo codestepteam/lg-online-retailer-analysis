@@ -18,6 +18,7 @@ import manual_fix
 from common import REPO_ROOT, ConfigError, RunPaths, get_logger, load_config, load_output_spec, new_parser, outputs_ready, read_csv, write_csv
 from flow_steps import STEP_COLUMNS, whole_rows
 from rules import codes
+from rules.codes.retailers import CARD
 from s2_filter import CHECK, DUPLICATE_STAGE, EXCLUDE, KEEP, OSM_FLOW, brand_prefix
 from s4_sellers import NORMAL_PAGE, html_reader
 
@@ -298,8 +299,23 @@ def page_text_reader(run, pages):
     return read
 
 
-def search_codes(rows, read, config):
-    return codes.extract([row for row in rows if row["흐름"] != OSM_FLOW], read, config)
+def card_brands(folder):
+    """검색 카드 파일의 카드에서확인되는브랜드 값. {(리테일러, 카드PDP링크): 값}. 열이 없는 파일(11월까지, 수동 카드 파일)은 값이 없다(D191)."""
+    found = {}
+    for name in ("search_cards.csv", "search_cards_manual.csv"):
+        if (folder / name).exists():
+            _, rows = read_csv(folder / name)
+            for row in rows:
+                value = " ".join((row.get(CARD) or "").split())
+                if value:
+                    found.setdefault((row["리테일러"].strip(), row["카드PDP링크"]), value)
+    return found
+
+
+def search_codes(rows, read, config, cards=None):
+    """검색 행의 브랜드·제품코드를 뽑는다. 카드에서확인되는브랜드는 행 복사본에만 붙여 넘긴다(내부판 열에는 넣지 않는다)."""
+    cards = cards or {}
+    return codes.extract([{**row, CARD: cards.get((row["리테일러"], row["원본URL"] or row["URL"]), "")} for row in rows if row["흐름"] != OSM_FLOW], read, config)
 
 
 def fill_codes(rows, osm, found):
@@ -433,7 +449,7 @@ def main(argv):
     _, seller_rows = read_csv(needed[2])
     sellers = {row["요청URL"]: row for row in seller_rows}
     judge_all(rows, pages, sellers, load_config(run, "retailer_rules")["final"], plan)
-    found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"))
+    found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"), card_brands(run.sub("candidates")))
     fill_codes(rows, osm_codes(needed[3], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
     corrected = manual_fix.apply(rows, fixes)
     logger.info("수동 보정 적용: %s", corrected or "없음")
