@@ -79,8 +79,9 @@ class Status(unittest.TestCase):
         self.assertEqual(self.status(GOOD, 404), "없음(404)")
         self.assertEqual(self.status(GOOD, 410), "없음(410)")
 
-    def test_410_with_title_and_sold_out_is_permanent(self):
-        self.assertEqual(self.status(GOOD + "dauerhaft ausverkauft", 410), "영구품절")
+    def test_410_with_title_and_sold_out_is_normal(self):
+        """D193: 단종 표시가 있는 410 상품 화면은 영구품절이 아니라 정상으로 적어 판매자를 읽는다."""
+        self.assertEqual(self.status(GOOD + "dauerhaft ausverkauft", 410), s3.NORMAL)
 
     def test_404_with_sold_out_stays_missing(self):
         self.assertEqual(self.status(GOOD + "ausverkauft", 404), "없음(404)")
@@ -97,24 +98,18 @@ class Status(unittest.TestCase):
         rules = {**RULES, "block_max_size_by_retailer": {"SHOP": 100}}
         self.assertEqual(s3.judge_status(BLOCK + "x" * 200, 200, "SHOP", rules)[0], s3.NORMAL)
 
-    def test_dienmayxanh_text(self):
-        self.assertEqual(self.status(GOOD + "NGƯNG KINH DOANH", retailer="DIENMAYXANH"), "판매중단")
-        self.assertEqual(self.status(GOOD + "NGƯNG KINH DOANH"), s3.NORMAL)
+    def test_sold_out_markers_are_not_read(self):
+        """D193: 리테일러별 품절, 판매중단 표시는 읽지 않는다(설정에 남아 있어도 정상)."""
+        self.assertEqual(self.status(GOOD + "NGƯNG KINH DOANH", retailer="DIENMAYXANH"), s3.NORMAL)
+        page = GOOD + 'var pdpDetails = {"stock":{"stockLevelStatus":{"code":"outOfStock"}}};'
+        self.assertEqual(s3.judge_status(page, 200, "EXTRA", RULES), (s3.NORMAL, ""))
+        self.assertEqual(s3.judge_status(GOOD + "var pdpDetails = {broken};", 200, "EXTRA", RULES), (s3.NORMAL, ""))
 
     def test_momoshop_unavailable_notice(self):
         notice = '<html><title>momo購物網 -- Mobile管理訊息</title><p>很抱歉！網頁無法顯示。可能的原因是：</p><ul><li>商品目前無展售</li><li>網頁不存在</li></ul></html>'
         self.assertEqual(self.status(notice, retailer="MOMOSHOP"), "없음(商品目前無展售)")
         self.assertEqual(self.status(GOOD, retailer="MOMOSHOP"), s3.NORMAL)
 
-    def test_extra_stock_code(self):
-        page = GOOD + 'var pdpDetails = {"stock":{"stockLevelStatus":{"code":"%s"}}};'
-        self.assertEqual(self.status(page % "outOfStock", retailer="EXTRA"), "품절")
-        self.assertEqual(self.status(page % "inStock", retailer="EXTRA"), s3.NORMAL)
-
-    def test_extra_broken_json_is_reported(self):
-        status, note = s3.judge_status(GOOD + "var pdpDetails = {broken};", 200, "EXTRA", RULES)
-        self.assertEqual(status, s3.NORMAL)
-        self.assertIn("품절 여부", note)
 
 
 class Extract(unittest.TestCase):
@@ -435,18 +430,18 @@ class SavedHtml(unittest.TestCase):
         return counts, wrong
 
     def test_dienmayxanh_453(self):
-        counts, wrong = self.compare("dienmayxanh-v3-all-included-closed-20261105-20261105-112819", "Dienmayxanh_v3포함453_영업중단_전수조사_20261105.csv", "DIENMAYXANH", lambda row: "판매중단" if "NGƯNG" in row["현재화면_분류"] else s3.NORMAL)
+        counts, wrong = self.compare("dienmayxanh-v3-all-included-closed-20261105-20261105-112819", "Dienmayxanh_v3포함453_영업중단_전수조사_20261105.csv", "DIENMAYXANH", lambda row: s3.NORMAL)  # D193: 판매 중단 표시는 보지 않는다(11-05 전수조사 183건도 정상)
         self.assertEqual(wrong, [])
-        self.assertEqual(counts, Counter({"판매중단": 183, s3.NORMAL: 270}))
+        self.assertEqual(counts, Counter({s3.NORMAL: 453}))
 
     def test_extra_272(self):
         def expected(row):
             if row["HTTP상태"] == "404":
                 return "없음(404)"
-            return "품절" if row["현재_재고코드"] == "outOfStock" else s3.NORMAL
+            return s3.NORMAL  # D193: 품절(재고 코드 outOfStock)은 보지 않는다
         counts, wrong = self.compare("extra-158-20261105", "eXtra_v3포함272_상품화면_품절문구_전수확인_20261105.csv", "EXTRA", expected)
         self.assertEqual(wrong, [])
-        self.assertEqual(counts, Counter({"품절": 129, "없음(404)": 3, s3.NORMAL: 140}))
+        self.assertEqual(counts, Counter({"없음(404)": 3, s3.NORMAL: 269}))
 
 
 class Scheduling(unittest.TestCase):

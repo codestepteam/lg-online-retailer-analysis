@@ -50,8 +50,8 @@ def seller(name="Shop", kind="외부판매자"):
 
 class Registry(unittest.TestCase):
     def test_real_flow_matches_registered_functions(self):
-        self.assertEqual(s2.plan_for().step_ids, ["d_brand", "d_dishwasher", "d_retailer_code", "d_category", "d_keyword"])
-        self.assertEqual(s5.plan_for().step_ids, ["d_page", "d_accessory", "d_category_path", "d_seller_known", "d_seller_excluded", "d_soldout", "d_duplicate"])
+        self.assertEqual(s2.plan_for().step_ids, ["d_brand", "d_category", "d_keyword"])
+        self.assertEqual(s5.plan_for().step_ids, ["d_page", "d_category_path", "d_seller_known", "d_seller_excluded", "d_duplicate"])
 
     def test_step_without_function_stops(self):
         flow = copy.deepcopy(FLOW)
@@ -61,8 +61,8 @@ class Registry(unittest.TestCase):
             s2.plan_for(flow)
 
     def test_function_without_step_stops(self):
-        flow = flow_with({"d_accessory": {"kind": "process"}})  # 본선 판단 단계에서 빠짐
-        with self.assertRaisesRegex(common.ConfigError, "flow.json에 없음 \\['d_accessory'\\]"):
+        flow = flow_with({"d_duplicate": {"kind": "process"}})  # 본선 판단 단계에서 빠짐
+        with self.assertRaisesRegex(common.ConfigError, "flow.json에 없음 \\['d_duplicate'\\]"):
             s5.plan_for(flow)
 
     def test_unknown_kept_step_stops(self):
@@ -77,28 +77,62 @@ class Order(unittest.TestCase):
     def test_s2_step_order_follows_seq(self):
         row = search(상품명="Lodówka Amica outlet", URL="https://www.mediaexpert.pl/a")  # 대상 브랜드 이름 없음 + 리셀 단어
         self.assertEqual(s2.judge(row, RULES)[:2], (s2.EXCLUDE, s2.BRAND_STAGE))
-        flow = flow_with({"d_keyword": {"seq": 10.5}})  # 브랜드보다 앞
+        flow = flow_with({"d_keyword": {"seq": 9.5}})  # 브랜드보다 앞
         self.assertEqual(s2.judge(row, RULES, s2.plan_for(flow))[:2], (s2.EXCLUDE, s2.KEYWORD_STAGE))
 
     def test_s2_check_order_inside_step(self):
         flow = copy.deepcopy(FLOW)
         step = next(item for item in flow["steps"] if item["id"] == "d_keyword")
-        self.assertEqual([check["id"] for check in step["checks"]][:2], ["keyword_word", "url_exclusion"])
+        ids = [check["id"] for check in step["checks"]]
+        word, url = ids.index("keyword_word"), ids.index("url_exclusion")
+        self.assertLess(word, url)
         row = search(국가="Czech Republic", 리테일러="ALZA", 상품명="Lednice LG GBB61 outlet", URL="https://www.alza.cz/lednice-lg-bazar-d1.htm")
         first = s2.judge(row, RULES)
-        step["checks"][:2] = step["checks"][1::-1]
+        step["checks"][word], step["checks"][url] = step["checks"][url], step["checks"][word]
         second = s2.judge(row, RULES, s2.plan_for(flow))
         self.assertEqual((first[1], second[1]), (s2.KEYWORD_STAGE, s2.KEYWORD_STAGE))
         self.assertNotEqual(first[2], second[2])  # 걸린 검사가 달라 사유가 다르다
 
     def test_s5_step_order_follows_seq(self):
+        settings = {**SETTINGS, "accessory_category": {"ALZA": "acc"}}
+        item = page(category_path="acc")  # 액세서리 분류 + 외부 판매자
+        first = s5.judge_row(internal(), item, seller(), settings)
+        seq = {step["id"]: step["seq"] for step in FLOW["steps"]}
+        swapped = flow_with({"d_category_path": {"seq": seq["d_seller_excluded"] + 0.5}})  # 판매자 뒤로
+        second = s5.judge_row(internal(), item, seller(), settings, s5.plan_for(swapped))
+        self.assertEqual((first.excluded_at, second.excluded_at), ("d_category_path", "d_seller_excluded"))
+
+    def test_s5_check_order_inside_step(self):
+        """페이지 분류 단계 안에서는 제품군 밖을 먼저 보고 액세서리를 본다. checks 순서를 바꾸면 제외단계가 바뀐다."""
         settings = {**SETTINGS, "accessory_category": {"ALZA": "acc"},
                     "category_exclusions": [{"retailer": "ALZA", "pattern": "acc", "stage": "②제품군", "reason": "대상 제품군 아님(페이지 분류 {hit})"}]}
         item = page(category_path="acc")
+        flow = copy.deepcopy(FLOW)
+        step = next(entry for entry in flow["steps"] if entry["id"] == "d_category_path")
+        self.assertEqual([check["id"] for check in step["checks"]], ["path_category", "path_accessory"])
         first = s5.judge_row(internal(), item, seller("Alza", "직판"), settings)
-        swapped = flow_with({"d_accessory": {"seq": 22}, "d_category_path": {"seq": 21}})
-        second = s5.judge_row(internal(), item, seller("Alza", "직판"), settings, s5.plan_for(swapped))
-        self.assertEqual((first.excluded_at, second.excluded_at), ("d_accessory", "d_category_path"))
+        step["checks"].reverse()
+        second = s5.judge_row(internal(), item, seller("Alza", "직판"), settings, s5.plan_for(flow))
+        self.assertEqual((first.excluded_at, second.excluded_at), ("d_category_path", "d_category_path"))
+        self.assertEqual((first.row["제외단계"], second.row["제외단계"]), ("②제품군", "③리리부"))
+
+    def test_s2_retailer_rules_are_split_by_stage(self):
+        """리테일러별 상품명 규칙, URL 분류 규칙은 제품군 밖이면 제품군 단계에서, 부품이면 리리부 단계에서 뺀다."""
+        def judged(**changes):
+            row = s2.judge_all([search(**changes)], RULES, COLUMNS)[0]
+            return row["excluded_at"], row["제외단계"]
+        electro = {"국가": "Morocco", "리테일러": "Electroplanet", "URL": "https://www.electroplanet.ma/p1-whirlpool.html"}
+        self.assertEqual(judged(**electro, 상품명="TC GOWL 928/NB 90CM GAZ VERRE 5F MULTI LEVEL WHP"), ("d_category", s2.CATEGORY_STAGE))
+        self.assertEqual(judged(**electro, 상품명="MEMBRANE KUNO 80 GPD (BY LG CHEM) AQUABO"), ("d_keyword", s2.KEYWORD_STAGE))
+        rtv = {"리테일러": "RTV_EURO_AGD", "제품군": "W/M", "상품명": "Bosch WGG"}
+        self.assertEqual(judged(**rtv, URL="https://www.euro.com.pl/srubokrety-i-wkretaki/bosch-x.bhtml"), ("d_category", s2.CATEGORY_STAGE))
+        self.assertEqual(judged(**rtv, URL="https://www.euro.com.pl/laczniki-do-pralek-i-suszarek/bosch-x.bhtml"), ("d_keyword", s2.KEYWORD_STAGE))
+
+    def test_unknown_name_code_stage_stops(self):
+        categories = copy.deepcopy(RULES.categories)
+        categories["retailer_name_codes"]["Electroplanet"][0]["stage"] = "④중복"
+        with self.assertRaisesRegex(common.ConfigError, "retailer_name_codes"):
+            s2.Rules(common.load_config(RUN, "brands"), common.load_config(RUN, "keywords"), categories, RULES.retailer_rules, common.load_config(RUN, "s0_input"))
 
 
 class StepColumns(unittest.TestCase):

@@ -379,10 +379,13 @@ class OctoberComparison(unittest.TestCase):
     def test_reason_counts(self):
         counts = Counter(reason_for_difference(new, old) for new, old in self.differences())
         self.assertEqual(counts, Counter({"S2 뒤 단계에서 제외(판매자·리퍼·부품)": 7212, "S5로 옮긴 같은 요청 URL 중복(2026-11-23)": 6870, "S2 뒤 단계에서 제외(실제 도착 주소 중복)": 394,
-                                          "Alza 세 단어(새 규칙)": 300, "D143 규칙이 먼저 제외(v5도 제외)": 31, "묶음 상품 유지(D052 구현, 2026-11-23)": 24,
+                                          "Alza 세 단어(새 규칙)": 300, "D143 규칙이 먼저 제외(v5도 제외)": 30, "묶음 상품 유지(D052 구현, 2026-11-23)": 24,
                                           "붙은 브랜드 찾음(D5BOSCH, 2026-11-23)": 1,
                                           "붙은 브랜드 찾음(Hisense10, 2026-11-24)": 1,
-                                          "Worten 냉장고 부품 규칙이 먼저 제외(v5도 제외)": 2}))
+                                          "Worten 냉장고 부품 규칙이 먼저 제외(v5도 제외)": 1}))
+        # 2026-12-07 단계 묶기: 제품군 검사를 모두 끝낸 뒤 리리부 검사를 한다. 리테일러별 규칙으로는 부품이고 상품명에 조사 대상 밖 제품군 단어도 있는 2행이
+        # ③리리부 대신 ②제품군으로 빠져 v5와 같아졌다(둘 다 제외 그대로). RTV 'Zestaw montażowy do okapu Bosch DHZ5585'(후드 설치 세트, D143 31 → 30),
+        # Worten 'Porta de Máquina de Lavar Loiça BOSCH SMZ2056'(식기세척기 문, Worten 규칙 2 → 1).
         # 7306 → 7226(2026-11-23): Worten Prateleira(선반), Gaveta(서랍) 80행은 v5가 외부 판매자(Worten Peças 등)로 뺐고, 이제 S2가 같은 ③리리부로 먼저 빼서 차이에서 사라진다. v5 ④중복(같은 주소) 1행은 같은 규칙으로 먼저 빠져 6871 → 6870.
         # 7226 → 7214(2026-11-24): Worten 부품 맨 앞 단어(Dobradiça, Porta, Módulo, Trilho, Braço, Borracha)를 더해 v5가 뒤 단계 ③리리부로 뺀 12행이 차이에서 사라진다.
         # 'Worten 냉장고 부품 규칙' 1 → 2: 'Porta de Máquina de Lavar Loiça BOSCH'(식기세척기 문)는 v5가 ②제품군으로 뺐고 이제 ③리리부로 뺀다(둘 다 제외).
@@ -396,7 +399,7 @@ class OctoberComparison(unittest.TestCase):
 
     def test_new_rules_never_drop_an_included_row(self):
         hits = Counter((new["리테일러"], old["모수 포함 여부"]) for new, old in zip(self.new, self.old) if NEW_RULE.search(new["제외사유"]))
-        self.assertEqual(hits, Counter({("RTV_EURO_AGD", "제외"): 67, ("Electroplanet", "제외"): 41, ("COSTCO", "제외"): 1}))
+        self.assertEqual(hits, Counter({("RTV_EURO_AGD", "제외"): 66, ("Electroplanet", "제외"): 41, ("COSTCO", "제외"): 1}))  # RTV 67 → 66: 위 2026-12-07 후드 설치 세트 1행
 
     def test_s2_leaves_duplicates_to_s5(self):
         # 2026-11-23부터 중복은 S5가 접속 후 URL로만 판정한다. S2 결과에는 ④중복이 하나도 없어야 한다.

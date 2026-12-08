@@ -85,8 +85,7 @@ class Counting(unittest.TestCase):
     def test_osm_counts(self):
         osm = {"counts": {"query_rows": 49008, "same_url_excluded": 31105, "home_excluded": 3, "candidate_rows": 17900}}
         counts = bundle.osm_counts(FLOW, osm)
-        self.assertEqual(counts["d_osm_same_url"]["all"], {"in": 49008, "excluded": 31105, "passed": 17903})
-        self.assertEqual(counts["d_osm_home"]["all"], {"in": 17903, "excluded": 3, "passed": 17900})
+        self.assertEqual(counts["d_osm_url"]["all"], {"in": 49008, "excluded": 31108, "passed": 17900})
 
 
 

@@ -13,7 +13,7 @@ from rules.sellers.base import DIRECT, REFURB, main_heading
 
 COLUMNS = ["요청URL", "국가", "리테일러", "판매자", "판매자구분", "근거"]
 NORMAL_PAGE = "정상"
-SELLER_PAGES = (NORMAL_PAGE, "품절", "판매중단")  # D108: 판매자(③)를 품절·판매중단(④)보다 먼저 본다
+SELLER_PAGES = (NORMAL_PAGE,)  # D193: 품절, 판매중단 상태를 더 만들지 않는다(S3). 정상 페이지만 판매자를 읽는다
 KINDS = {DIRECT, REFURB, "외부판매자", "브랜드공식점", "확인불가"}
 
 

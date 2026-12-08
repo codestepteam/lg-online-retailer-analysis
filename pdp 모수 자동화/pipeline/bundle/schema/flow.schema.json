@@ -143,8 +143,7 @@
        },
        "osm_count": {
         "enum": [
-         "same_url_excluded",
-         "home_excluded"
+         "url_excluded"
         ]
        }
       }
@@ -193,8 +192,7 @@
      },
      "osm_count": {
       "enum": [
-       "query_rows",
-       "after_same_url"
+       "query_rows"
       ]
      },
      "code": {

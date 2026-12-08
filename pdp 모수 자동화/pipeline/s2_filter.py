@@ -1,8 +1,9 @@
 """S2 1차 거르기: 상품명·주소만으로 브랜드 → 제품군 → 리리부 순서로 판정한다. 중복은 여기서 빼지 않고 S5가 접속 후 URL로 본다(2026-11-23).
 
 판정 순서는 bundle/flow.json의 s2 본선 판단 단계(seq 순, 단계 안에서는 checks 순)가 정한다(flow_steps.py). 지금 순서:
-d_brand(검색어 제품군 해석 → 브랜드 이름 → 상품명 맨 앞 브랜드) → d_dishwasher → d_retailer_code(상품명 약어 Electroplanet, 주소 분류 RTV, D143)
-→ d_category(OSM 상품명 제외 단어 → 검색 행 제품군 단어) → d_keyword(제외 키워드 → 주소 리셀 표시 → 부품 의심 → 주소 메모).
+d_brand(검색어 제품군 해석 → 브랜드 이름 → 상품명 맨 앞 브랜드)
+→ d_category(식기세척기 조사 국가 → 리테일러별 상품명 규칙, URL 분류 규칙의 제품군 밖(D143) → OSM 상품명 제외 단어 → 검색 행 제품군 단어)
+→ d_keyword(리테일러별 상품명 규칙, URL 분류 규칙의 부품(D143) → 제외 키워드 → 주소 리셀 표시 → 부품 의심 → 주소 메모).
 
 페이지를 열어야 아는 판단(판매자, 실제 도착 주소)은 S3 이후에 한다. 규칙 값은 회차 폴더의 config에서 읽는다.
 """
@@ -101,6 +102,9 @@ class Rules:
         self.page_rule_text = {(rule["country"], rule["retailer"]): rule["text"] for rule in retailer_rules["page_rule_text"]}
         self.name_codes = {retailer: [(item["name"], item["stage"], re.compile(item["pattern"]), re.compile(item["unless"]) if item.get("unless") else None, item.get("how", "상품명 약어")) for item in items]
                            for retailer, items in categories.get("retailer_name_codes", {}).items() if not retailer.startswith("_")}
+        unknown = sorted({stage for items in self.name_codes.values() for _, stage, *_ in items} - {CATEGORY_STAGE, KEYWORD_STAGE})
+        if unknown:  # 제품군 단계와 리리부 단계가 자기 제외단계인 규칙만 보므로, 다른 값이면 어느 단계도 그 규칙을 쓰지 않는다
+            raise ConfigError(f"categories.json retailer_name_codes의 stage는 {CATEGORY_STAGE} 또는 {KEYWORD_STAGE}여야 합니다: {unknown}")
         self.url_categories = [{**rule, "allow": re.compile(rule["allow"]), "parts": re.compile(rule["parts"])} for rule in retailer_rules.get("url_categories", [])]
         osm_names = set(categories.get("osm_negative", {}).get("names", []))
         self.osm_negative = [(item["name"], re.compile(item["pattern"])) for item in categories["negative"] if item["name"] in osm_names]
@@ -327,21 +331,41 @@ def check_lead_brand(case, rules):
         case.exclude(BRAND_STAGE, f"상품명 맨 앞 브랜드가 대상 아님({lead})", "상품명 맨 앞 브랜드가 대상 아님({lead})")
 
 
-def check_dishwasher(case, rules):
+def check_dishwasher_country(case, rules):
     if case.dishwasher_outside:
         case.exclude(CATEGORY_STAGE, rules.common["dishwasher_reason"], rules.common["dishwasher_reason"])
 
 
-def check_name_code(case, rules):
+def name_code_hit(case, rules):
+    """리테일러별 상품명 규칙에 걸리면 (제외단계, 제외사유, 사유 틀). 아니면 None."""
     found = rules.name_code(case.row)
-    if found:
-        case.exclude(found[0], found[1], found[1])
+    return (found[0], found[1], found[1]) if found else None
 
 
-def check_url_category(case, rules):
-    found = rules.url_category_hit(case.row)
-    if found:
+def exclude_at_stage(case, stage, found):
+    """리테일러별 규칙에 걸린 결과 found(제외단계, 제외사유, 사유 틀)의 제외단계가 지금 단계의 것(stage)일 때만 뺀다.
+
+    상품명 규칙(retailer_name_codes)과 URL 분류 규칙(url_categories)은 한 규칙 묶음이 조사 제품군 밖이면 ②제품군, 부품이면 ③리리부로 뺀다.
+    그래서 제품군 단계(d_category)와 리리부 단계(d_keyword)가 같은 규칙을 보고 저마다 자기 제외단계인 행만 뺀다(2026-12-07 단계 묶기).
+    """
+    if found and found[0] == stage:
         case.exclude(*found)
+
+
+def check_name_front_abbr_outside(case, rules):
+    exclude_at_stage(case, CATEGORY_STAGE, name_code_hit(case, rules))
+
+
+def check_url_category_outside(case, rules):
+    exclude_at_stage(case, CATEGORY_STAGE, rules.url_category_hit(case.row))
+
+
+def check_name_front_abbr_part(case, rules):
+    exclude_at_stage(case, KEYWORD_STAGE, name_code_hit(case, rules))
+
+
+def check_url_category_part(case, rules):
+    exclude_at_stage(case, KEYWORD_STAGE, rules.url_category_hit(case.row))
 
 
 def check_osm_negative(case, rules):
@@ -394,8 +418,10 @@ def check_url_notes(case, rules):
     case.notes += [item["note"] for item in rules.retailer_rules["url_notes"] if item["retailer"] == case.row["리테일러"] and item["contains"] in case.url]
 
 
-CHECKS = {"search_div": check_search_div, "brand_name": check_brand_name, "lead_brand": check_lead_brand, "d_dishwasher": check_dishwasher,
-          "name_code": check_name_code, "url_category": check_url_category, "osm_negative": check_osm_negative, "search_category": check_search_category,
+CHECKS = {"search_div": check_search_div, "brand_name": check_brand_name, "lead_brand": check_lead_brand,
+          "dishwasher_country": check_dishwasher_country, "name_front_abbr_outside": check_name_front_abbr_outside, "url_category_outside": check_url_category_outside,
+          "osm_negative": check_osm_negative, "search_category": check_search_category,
+          "name_front_abbr_part": check_name_front_abbr_part, "url_category_part": check_url_category_part,
           "keyword_word": check_keyword_word, "url_exclusion": check_url_exclusion, "part_suspect": check_part_suspect, "url_notes": check_url_notes}
 STAGE = "s2"
 _PLANS = {}

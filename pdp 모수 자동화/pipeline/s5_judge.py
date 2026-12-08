@@ -1,9 +1,10 @@
 """S5 최종 판정: S2 결과에 페이지 상태·판매자를 합쳐 내부판을 만든다.
 
 판정 순서는 bundle/flow.json의 s5 본선 판단 단계(seq 순, 단계 안에서는 checks 순)가 정한다(flow_steps.py). 지금 순서:
-d_page(페이지 기록 → 페이지 없음·영구품절 → 규칙 없는 상태) → d_accessory → d_category_path → d_seller_known → d_seller_excluded
-→ d_soldout(품절·판매중단, D108: 판매자를 먼저 본다) → d_duplicate(행 전체). 한 행은 처음 걸린 단계에서 멈춘다.
-페이지가 없거나 영구품절이면 판매자를 읽을 수 없으므로 그 상태로 바로 제외한다. 규칙 값은 retailer_rules.json의 final 절에서 읽는다.
+d_page(페이지 기록 → 페이지 없음 → 규칙 없는 상태) → d_category_path(페이지 분류의 제품군 밖 → 액세서리) → d_seller_known → d_seller_excluded
+→ d_duplicate(행 전체). 한 행은 처음 걸린 단계에서 멈춘다.
+페이지가 없으면 판매자를 읽을 수 없으므로 그 상태로 바로 제외한다. 규칙 값은 retailer_rules.json의 final 절에서 읽는다.
+D193(2026-12-07): 품절, 판매중단, 영구품절(단종), 구매 불가는 보지 않는다(동료의 PDP 판정에서 본다). 설정에 그 제외단계가 남아 있으면 멈춘다(check_settings).
 판정 뒤 회차 설정 manual_fixes.json의 수동 보정(manual_fix.py)을 적용한다.
 """
 import json
@@ -69,6 +70,18 @@ def exception_for(row, name, kind, exceptions):
     return None
 
 
+REMOVED_STAGES = ("④영구품절", "④품절", "④판매중단")  # D193: 모수에서 보지 않는 품절 계열 제외단계
+
+
+def check_settings(settings):
+    """final 설정에 품절 계열 제외단계(D193)가 남아 있으면 멈춘다. 전월 설정을 그대로 복사했을 때 걸러 내려는 것이다."""
+    left = [f'{key}: {item.get("retailer", "")} {item.get("status_prefix", item.get("evidence", ""))} → {item["stage"]}'
+            for key in ("page_outcomes", "unknown_seller_outcomes") for item in settings[key] if item.get("stage") in REMOVED_STAGES]
+    if left:
+        raise ConfigError("D193: 품절, 판매중단, 영구품절은 모수에서 빼지 않습니다. retailer_rules.json final에서 지우거나 memo로 바꾸세요: " + "; ".join(left))
+    return settings
+
+
 def unknown_outcome(row, evidence, settings):
     for rule in settings["unknown_seller_outcomes"]:
         if rule["retailer"] == row["리테일러"] and rule.get("country", row["국가"]) == row["국가"] and rule.get("evidence", "") in evidence and rule.get("url_contains", "") in row["URL"]:
@@ -121,7 +134,7 @@ def check_page_recorded(case, settings):
 
 
 def check_page_outcome(case, settings):
-    if case.page is not None and case.outcome and case.status not in settings["seller_before_status"]:
+    if case.page is not None and case.outcome:
         exclude_for_page(case.row, case.outcome, case.status, case.page, settings, case)
 
 
@@ -137,15 +150,8 @@ def category_path(case):
     return unescape(case.page.get("category_path", "") or "")
 
 
-def check_accessory(case, settings):
-    if case.page is None:
-        return
-    word = settings["accessory_category"].get(case.row["리테일러"])
-    if word and word in category_path(case):
-        exclude(case.row, "③리리부", settings["accessory_reason"], case)
-
-
-def check_category_path(case, settings):
+def check_path_category(case, settings):
+    """페이지 분류 경로가 조사 제품군 밖이면 뺀다(category_exclusions)."""
     if case.page is None:
         return
     found = category_exclusion_hit(case.row, category_path(case), settings.get("category_exclusions", []))
@@ -153,14 +159,26 @@ def check_category_path(case, settings):
         exclude(case.row, found[0], found[1], case, found[2])
 
 
+def check_path_accessory(case, settings):
+    """페이지 분류 경로에 리테일러의 액세서리 분류 이름이 있으면 부품으로 뺀다(accessory_category)."""
+    if case.page is None:
+        return
+    word = settings["accessory_category"].get(case.row["리테일러"])
+    if word and word in category_path(case):
+        exclude(case.row, "③리리부", settings["accessory_reason"], case)
+
+
 def check_seller_known(case, settings):
-    """판매자를 확인하지 못했으면 리테일러 규칙(unknown_seller_outcomes)대로 빼거나, 규칙 밖이면 확인 필요로 두고 다음 검사로 간다."""
+    """판매자를 확인하지 못했으면 리테일러 규칙(unknown_seller_outcomes)대로 빼거나 메모를 남겨 남기고, 규칙 밖이면 확인 필요로 두고 다음 검사로 간다."""
     row, seller = case.row, case.seller
     if case.page is None or (seller is not None and seller["판매자구분"] != UNKNOWN_KIND):
         return
     outcome = unknown_outcome(row, seller["근거"], settings) if seller else None
-    if outcome:
+    if outcome and outcome.get("stage"):
         exclude(row, outcome["stage"], outcome["reason"], case)
+        return
+    if outcome:  # D193: 단계 없이 memo만 적힌 규칙은 빼지 않고 메모를 남겨 남긴다(예: Amazon 현재 구매 불가)
+        add_memo(row, outcome["memo"])
         return
     row["판정"] = CHECK
     add_memo(row, settings["unknown_seller_memo"])
@@ -183,20 +201,14 @@ def check_seller_excluded(case, settings):
     exclude(row, "③리리부", f"{label} ({name})", case, f"{label} ({{name}})")
 
 
-def check_soldout(case, settings):
-    """판매자보다 뒤에 보는 상태(seller_before_status: 품절·판매중단)를 뺀다."""
-    if case.page is not None and case.outcome:
-        exclude_for_page(case.row, case.outcome, case.status, case.page, settings, case)
-
-
 @whole_rows
 def check_duplicate(rows, settings, step="d_duplicate"):
     remove_duplicates(rows, settings["dedupe"], step)
 
 
-CHECKS = {"page_recorded": check_page_recorded, "page_outcome": check_page_outcome, "page_unknown": check_page_unknown, "d_accessory": check_accessory,
-          "d_category_path": check_category_path, "d_seller_known": check_seller_known, "d_seller_excluded": check_seller_excluded,
-          "d_soldout": check_soldout, "d_duplicate": check_duplicate}
+CHECKS = {"page_recorded": check_page_recorded, "page_outcome": check_page_outcome, "page_unknown": check_page_unknown,
+          "path_category": check_path_category, "path_accessory": check_path_accessory, "d_seller_known": check_seller_known, "d_seller_excluded": check_seller_excluded,
+          "d_duplicate": check_duplicate}
 STAGE = "s5"
 _PLANS = {}
 
@@ -448,7 +460,7 @@ def main(argv):
     pages = load_pages(needed[1])
     _, seller_rows = read_csv(needed[2])
     sellers = {row["요청URL"]: row for row in seller_rows}
-    judge_all(rows, pages, sellers, load_config(run, "retailer_rules")["final"], plan)
+    judge_all(rows, pages, sellers, check_settings(load_config(run, "retailer_rules")["final"]), plan)
     found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"), card_brands(run.sub("candidates")))
     fill_codes(rows, osm_codes(needed[3], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
     corrected = manual_fix.apply(rows, fixes)

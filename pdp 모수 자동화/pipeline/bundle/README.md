@@ -6,6 +6,10 @@
 
 2026-12-02 판정 코드를 `flow.json` 순서대로 실행하게 바꾸며 S2 단계를 코드 검사 순서에 맞게 나눴다(판정 결과는 한 행도 바뀌지 않음). `d_brand` 뒤에 `d_dishwasher`(식기세척기 조사 국가, 예전 `d_category`의 첫 검사)와 `d_retailer_code`(Electroplanet 상품명 약어·RTV 주소 분류, ②제품군 또는 ③리리부로 뺌. 예전에는 `d_category`·`d_keyword`에 나눠 적혀 있었지만 코드는 제품군 검사 중간에 돈다)를 넣었고, 뒤 단계의 `seq`는 2씩 밀렸다. `d_brand`·`d_retailer_code`·`d_category`·`d_keyword`·`d_page`는 `checks`로 하위 검사 순서를 적는다.
 
+2026-12-07 판단 단계를 종류별로 묶었다(D192). S2 본선은 `d_brand`(브랜드) → `d_category`(제품군) → `d_keyword`(리리부) 세 단계, S5의 페이지 분류는 `d_category_path` 한 단계다. `d_dishwasher`는 `d_category`의 첫 검사(`dishwasher_country`)가 됐고, `d_retailer_code`(리테일러별 상품명 규칙, URL 분류 규칙)는 조사 제품군 밖이면 `d_category`(`name_front_abbr_outside`, `url_category_outside`), 부품이면 `d_keyword`(`name_front_abbr_part`, `url_category_part`)의 검사로 나뉘었다. `d_accessory`는 `d_category_path`의 검사(`path_accessory`)가 됐고 그 단계는 제품군 밖(`path_category`)을 먼저 본다. 뒤 단계의 `seq`는 2 또는 3씩 당겨졌다(`end` 32 → 29). 11월 재판정(v2 59,725행과 벨기에 1,825행의 최종 판정, v3 65,420행의 1차 필터)은 33열 모두 같고 `excluded_at`의 단계 id만 위처럼 옮겨졌다. 달라지는 경우는 하나다: 리테일러별 규칙으로는 부품이고 상품명에 조사 대상 밖 제품군 단어도 있는 행은 제품군 검사가 먼저 끝나므로 ③리리부가 아니라 ②제품군으로 빠진다(10월 입력 2행, 둘 다 제외 그대로). 이 날짜 전에 만든 묶음의 `rows.csv`에는 옛 단계 id가 남아 있고, 그 묶음에 함께 든 옛 `flow.json` 복사본과 짝이 맞는다.
+
+2026-12-07 같은 날 품절 계열을 모수에서 뺐다(D193, 동료의 PDP 판정에서 본다). S5의 `d_soldout`(품절·판매중단 여부) 단계를 없애고 `d_duplicate`부터 `seq`를 1씩 당겼다(`end` 29 → 28). `d_page`는 페이지 없음만 빼고(`x_page` 제외단계 `④페이지없음`), `d_seller_known`의 리테일러 규칙 중 단계 없이 `memo`만 있는 규칙은 빼지 않고 메모를 남긴다(`x_unknown_seller` 제외단계 `④페이지없음`, `③리리부`). S3는 품절 표시를 상태로 바꾸지 않아 새 회차 `rows.csv`에 `④품절`, `④판매중단`, `④영구품절`이 나오지 않는다. 스키마의 이 값들은 예전 묶음 때문에 남겨 둔다.
+
 ## 파일
 
 | 파일 | 내용 | 스키마 |
@@ -87,7 +91,7 @@ python -m pipeline.operations import-pdp-candidate-bundle --month YYYY-MM [--app
 | 확인 필요 | `check_needed == true`이고 `excluded_at`이 빈 행 수(`count_source: check_needed`) |
 | 수동 보정 | `corrected_by`가 빈 값이 아닌 행 수(`count_source: corrected`) |
 | 제외 확정·최종 모수 | `excluded_at`이 빈 값이 아닌 행 / 빈 행 |
-| OSM 조회 단계 | `osm.json` counts: 조회 = `query_rows`, 동일 URL 제외 = `same_url_excluded`, 첫 화면 대상 = 조회 − 동일 URL, 첫 화면 제외 = `home_excluded` |
+| OSM 조회 단계 | `osm.json` counts: 조회 = `query_rows`, URL 정리 제외 = `same_url_excluded`(같은 URL, 쿼리) + `home_excluded`(사이트 첫 화면, 파이썬) |
 | 브랜드 구분 | 행의 `브랜드`를 앞뒤 공백을 빼고 대문자로 바꿔, 비었으면 `unknown`(브랜드 미확인), `LG`·`LGE`로 시작하고 바로 뒤에 영문·숫자가 없으면 `lg`, 그 밖은 `competitor`(`bundle.brand_group`, `lg-pipeline` 대시보드 LG·경쟁사 구분과 같은 식). 위 숫자를 그 구분의 행만으로 센다. OSM 조회 단계는 audit 행의 OSM 브랜드(`BRAND`, `osm_brand_prefix` 리테일러는 맨 앞 영문 단어)로 나눈 `counts_by_brand`를 쓰므로, OSM 후보 다음 단계부터 쓰는 판정 `브랜드`와 몇 행 다를 수 있다(OSM은 LG인데 판정 브랜드가 다른 행). 검사는 구분별 OSM 후보 수가 `rows.csv` OSM 행의 `OSM브랜드` 구분과 같은지 본다 |
 
 ## 단계 그림
@@ -104,19 +108,16 @@ flowchart TD
     d_osm{"OSM 보유 여부"}
     osm_base_date["기준일 선정"]
     osm_query["OSM 조회"]
-    d_osm_same_url{"동일 URL 여부"}
-    d_osm_home{"첫 화면 주소 여부"}
+    d_osm_url{"URL 정리"}
     osm_candidates[/"OSM 후보"/]
     search_collect["검색 결과 수집"]
     merge["후보 병합"]
   end
   subgraph s2["1차 필터(페이지 미접속)"]
     d_brand{"대상 브랜드 여부"}
-    d_dishwasher{"식기세척기 조사 국가 여부"}
-    d_retailer_code{"리테일러 분류 여부"}
     d_category{"조사 제품군 여부"}
     d_bundle_category{"묶음 상품 여부"}
-    d_keyword{"리리부 키워드 여부"}
+    d_keyword{"리리부 여부"}
     d_bundle_part{"본 제품+부품 묶음 여부"}
   end
   subgraph s34["페이지 수집·판매자 판정"]
@@ -125,14 +126,12 @@ flowchart TD
   end
   subgraph s5["최종 판정"]
     d_page{"페이지 존재 여부"}
-    d_accessory{"액세서리 분류 여부"}
-    d_category_path{"페이지 분류 제품군 여부"}
+    d_category_path{"페이지 분류 여부"}
     d_seller_known{"판매자 확인 여부"}
     d_seller_rule{"예외 규칙 해당 여부"}
     p_check_needed["확인 필요 표시"]
     d_seller_excluded{"제외 판매자 여부"}
     d_ey_exception{"EY 예외 판매자 여부"}
-    d_soldout{"품절·판매중단 여부"}
     d_duplicate{"동일 상품 여부"}
   end
   subgraph fix["수동 보정"]
@@ -142,39 +141,28 @@ flowchart TD
     final["최종 모수 확정"]
     end_(["종료"])
   end
-  x_osm_same_url[("동일 URL 중복 제외")]
-  x_osm_home[("첫 화면 주소 제외")]
+  x_osm_url[("URL 정리 제외")]
   x_brand[("①브랜드 제외")]
-  x_dishwasher[("②제품군(식기세척기) 제외")]
-  x_retailer_code[("②제품군·③리리부(리테일러 분류) 제외")]
   x_category[("②제품군 제외")]
   x_keyword[("③리리부 제외")]
-  x_page[("④페이지없음·영구품절")]
-  x_accessory[("③리리부(부품) 제외")]
-  x_category_path[("②제품군(페이지 분류) 제외")]
-  x_unknown_seller[("④영구품절·페이지없음")]
+  x_page[("④페이지없음")]
+  x_category_path[("②제품군, ③리리부(페이지 분류) 제외")]
+  x_unknown_seller[("④페이지없음·리리부")]
   x_seller[("③리리부(판매자) 제외")]
-  x_soldout[("④품절·판매중단 제외")]
   x_duplicate[("④중복 제외")]
   start --> config
   config --> d_osm
   d_osm -- 보유 --> osm_base_date
   d_osm -- 미보유 --> search_collect
   osm_base_date --> osm_query
-  osm_query --> d_osm_same_url
-  d_osm_same_url -- 예 --> x_osm_same_url
-  d_osm_same_url -- 아니오 --> d_osm_home
-  d_osm_home -- 예 --> x_osm_home
-  d_osm_home -- 아니오 --> osm_candidates
+  osm_query --> d_osm_url
+  d_osm_url -- 예 --> x_osm_url
+  d_osm_url -- 아니오 --> osm_candidates
   osm_candidates --> merge
   search_collect --> merge
   merge --> d_brand
   d_brand -- 아니오 --> x_brand
-  d_brand -- 예 --> d_dishwasher
-  d_dishwasher -- 아니오 --> x_dishwasher
-  d_dishwasher -- 예 --> d_retailer_code
-  d_retailer_code -- 예 --> x_retailer_code
-  d_retailer_code -- 아니오 --> d_category
+  d_brand -- 예 --> d_category
   d_category -- 아니오 --> x_category
   d_category -- 예 --> d_keyword
   d_category -. 곁가지 .-> d_bundle_category
@@ -186,22 +174,18 @@ flowchart TD
   page_fetch --> seller_judge
   seller_judge --> d_page
   d_page -- 아니오 --> x_page
-  d_page -- 예 --> d_accessory
-  d_accessory -- 예 --> x_accessory
-  d_accessory -- 아니오 --> d_category_path
-  d_category_path -- 아니오 --> x_category_path
-  d_category_path -- 예 --> d_seller_known
+  d_page -- 예 --> d_category_path
+  d_category_path -- 예 --> x_category_path
+  d_category_path -- 아니오 --> d_seller_known
   d_seller_known -- 예 --> d_seller_excluded
   d_seller_known -- 아니오 --> d_seller_rule
   d_seller_rule -- 예 --> x_unknown_seller
   d_seller_rule -- 아니오 --> p_check_needed
   p_check_needed --> d_seller_excluded
   d_seller_excluded -- 예 --> d_ey_exception
-  d_seller_excluded -- 아니오 --> d_soldout
-  d_ey_exception -- 예 --> d_soldout
+  d_seller_excluded -- 아니오 --> d_duplicate
+  d_ey_exception -- 예 --> d_duplicate
   d_ey_exception -- 아니오 --> x_seller
-  d_soldout -- 예 --> x_soldout
-  d_soldout -- 아니오 --> d_duplicate
   d_duplicate -- 예 --> x_duplicate
   d_duplicate -- 아니오 --> manual_fix
   manual_fix --> final

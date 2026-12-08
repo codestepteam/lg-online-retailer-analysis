@@ -12,7 +12,18 @@ import s2_filter as s2
 import s5_judge as s5
 
 RUN = common.RunPaths("2026-11")
-SETTINGS = common.load_config(RUN, "retailer_rules")["final"]
+NOVEMBER = common.load_config(RUN, "retailer_rules")["final"]
+
+
+def d193(final):
+    """11월 설정을 D193(품절 계열을 모수에서 보지 않음)에 맞게 바꾼 사본: 품절 계열 페이지 처리는 지우고, 판매자 미확인 규칙은 메모만 남긴다."""
+    removed = s5.REMOVED_STAGES
+    unknown = [{**{k: v for k, v in rule.items() if k not in ("stage", "reason")}, "memo": f"판매자 확인 불가: {rule['reason']}"}
+               if rule["stage"] in removed else rule for rule in final["unknown_seller_outcomes"]]
+    return {**final, "page_outcomes": [item for item in final["page_outcomes"] if item["stage"] not in removed], "unknown_seller_outcomes": unknown}
+
+
+SETTINGS = d193(NOVEMBER)
 SPEC = common.load_output_spec(RUN)
 
 
@@ -50,15 +61,11 @@ class PageAndSeller(unittest.TestCase):
         self.assertEqual(judged(row(retailer="MAGAZINELUIZA"), {**page("차단화면"), "method": "zyte_browser"}, None)[:1], (s2.CHECK,))
         self.assertEqual(judged(row(), {**page("차단화면"), "method": "manual"}, None)[:1], (s2.CHECK,))
 
-    def test_permanent_sold_out(self):
-        self.assertEqual(judged(row(), page("영구품절"), None)[:3], (s2.EXCLUDE, "④영구품절", "영구 품절(단종) 표시"))
-
-    def test_seller_comes_before_sold_out(self):
-        self.assertEqual(judged(row(retailer="EXTRA"), page("품절"), seller())[1], "③리리부")
-        self.assertEqual(judged(row(retailer="EXTRA"), page("품절"), seller("eXtra", "직판"))[1], "④품절")
-
-    def test_discontinued_with_direct_seller(self):
-        self.assertEqual(judged(row(retailer="DIENMAYXANH"), page("판매중단"), seller("DMX", "직판"))[1], "④판매중단")
+    def test_sold_out_stages_in_settings_stop(self):
+        """D193: 전월(11월) 설정을 그대로 쓰면 품절 계열 제외단계가 남아 있어 멈춘다."""
+        with self.assertRaisesRegex(common.ConfigError, "D193"):
+            s5.check_settings(NOVEMBER)
+        self.assertIs(s5.check_settings(SETTINGS), SETTINGS)
 
     def test_seller_kinds_excluded_with_name(self):
         self.assertEqual(judged(row(), page(), seller("Shop", "외부판매자"))[2], "외부 판매자 (Shop)")
@@ -71,9 +78,10 @@ class PageAndSeller(unittest.TestCase):
     def test_unknown_seller_needs_check(self):
         self.assertEqual(judged(row(), page(), seller("", "확인불가"))[:1] + judged(row(), page(), seller("", "확인불가"))[3:], (s2.CHECK, "판매자 확인 불가"))
 
-    def test_amazon_unavailable_is_permanent_sold_out(self):
+    def test_amazon_unavailable_stays_with_memo(self):
+        """D193: 현재 구매 불가는 빼지 않고 메모를 남겨 남긴다(확인 필요도 아님)."""
         result = judged(row(retailer="AMAZON", country="Italy"), page(), seller("", "확인불가", '구매상자에 "현재 구매 불가" 문구(판매자 표시 없음)'))
-        self.assertEqual(result[:3], (s2.EXCLUDE, "④영구품절", "현재 구매 불가"))
+        self.assertEqual(result, (s2.KEEP, "", "", "판매자 확인 불가: 현재 구매 불가"))
 
     def test_amazon_no_seller_stays_for_review(self):
         self.assertEqual(judged(row(retailer="AMAZON", country="Italy"), page(), seller("", "확인불가", "구매상자에 판매자 표시 없음(제안 없음)"))[0], s2.CHECK)
@@ -89,14 +97,6 @@ class PageAndSeller(unittest.TestCase):
         kept = judged(row(retailer="Electroplanet", country="Morocco"), page(category_path="Accueil > Froid > Réfrigérateurs"), seller("Electroplanet", "직판"))
         self.assertEqual(kept[0], s2.KEEP)
         self.assertEqual(judged(row(), page(category_path="Cuisson"), seller("Alza", "직판"))[0], s2.KEEP)  # 다른 리테일러에는 적용 안 함
-
-    def test_magalu_unavailable_is_out_of_stock_with_its_own_reason(self):
-        """D169: Magalu Produto indisponível(판매 불가)은 품절로 빼고 사유에 그 문구를 쓴다. 외부 판매자는 판매자 단계에서 먼저 빠진다(D108)."""
-        item = row(retailer="MAGAZINELUIZA", country="Brazil")
-        result = judged(item, page("품절"), seller("Magalu", "직판"))
-        self.assertEqual(result[:3], (s2.EXCLUDE, "④품절", "상품 화면에 Produto indisponível(판매 불가) 표시"))
-        self.assertEqual(judged(row(retailer="MAGAZINELUIZA", country="Brazil"), page("품절"), seller("Loja X", "외부판매자"))[1], "③리리부")
-        self.assertEqual(judged(row(retailer="EXTRA", country="Saudi Arabia"), page("품절"), seller("eXtra", "직판"))[2], "상품 화면에 품절 두 문구 표시")
 
     def test_momoshop_unavailable_notice_is_missing_page(self):
         result = judged(row(retailer="MOMOSHOP", country="Taiwan"), page("없음(商品目前無展售)"), None)
@@ -336,7 +336,8 @@ class ReplayV5(unittest.TestCase):
             else:
                 item.update({"판정": s2.KEEP, "제외단계": "", "제외사유": "", "메모": "", "페이지상태": "", "실제URL": "", "판매자": "", "판매자구분": "", "판매자근거": ""})
                 url, status = original["확인 요청 URL"], original["페이지 접속 확인 결과"]
-                status = {"④품절": "품절", "④판매중단": "판매중단"}.get(original["제외단계"], status)
+                if original["제외단계"] in s5.REMOVED_STAGES or status in ("품절", "판매중단", "영구품절"):
+                    status = "정상"  # D193: 새 S3는 품절 계열을 상태로 적지 않는다
                 if status:
                     pages[url] = {"url": url, "status": status, "final_url": original["접속 후 URL"], "title": "", "method": "manual"}  # v5의 Magalu 2건은 사람이 확인한 기록(D068)
                 if original["판매자구분"]:
@@ -357,7 +358,10 @@ class ReplayV5(unittest.TestCase):
             # 11월엔 S3가 읽어 올 카테고리 경로가 없어 이 시험에서만 안 걸리는 부품 행(D071·D083)
             ("RTV_EURO_AGD", "③리리부", ""): 29, ("ALZA", "③리리부", ""): 9, ("Worten", "③리리부", ""): 3, ("Electroplanet", "③리리부", ""): 1,
             ("DATART", "③리리부", ""): 1,  # EY 행별 판단(주소에 /bazar/ 없음)
-            ("DARTY", "③리리부", "④영구품절"): 4,  # 근거 문구가 같아 품절과 구분 불가
+            ("DARTY", "③리리부", ""): 4,  # 근거 문구가 품절 규칙과 같아 예전엔 ④영구품절, D193 뒤엔 메모만 남기고 남김
+            # D193: 품절 계열은 모수에서 보지 않는다. 판매자가 직판이면 남고, 판매자를 못 읽은 행은 리테일러 규칙 메모로 남거나(Amazon, Darty) 확인 필요(v5에 판매자 값 없음)
+            ("DIENMAYXANH", "④판매중단", ""): 183, ("EXTRA", "④품절", ""): 129, ("AMAZON", "④영구품절", ""): 36, ("DARTY", "④영구품절", ""): 11,
+            ("MEDIAMARKT", "④영구품절", ""): 10, ("Mediamarkt", "④영구품절", ""): 1, ("ELCORTEINGLES_ELECTRONICA", "④영구품절", ""): 1,
             ("FALABELLA", "", "④중복"): 4,  # v5가 놓친 같은 상품
             ("LAZADA", "", "④중복"): 99,  # D151: ___{compress…} 꼬리 주소 행(싱가포르 43, 태국 56). EY 답변 2026-11-23
             ("MEDIAMARKT", "④중복", ""): 1,  # 대표 행 5710이 v5(D103)에서 제외됨

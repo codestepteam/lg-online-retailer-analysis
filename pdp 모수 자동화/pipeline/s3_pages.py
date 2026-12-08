@@ -86,7 +86,7 @@ def render_preview(month, planned, status_rules, fetch, pricing):
              f"HTML이 막혀 브라우저로 다시 여는 건 100건마다 ${retry_low:.2f}~${retry_high:.2f} 추가. "
              f"일반 주소가 페이지 없음이라 꼬리 주소로 다시 여는 건 최대 {reopen}건 추가(건수는 열어 봐야 앎). 성공 응답만 과금. "
              f"확장 지역({', '.join(extended) or '없음'})의 추가 금액은 공개 문서에 없어 포함하지 못함")
-    text = call_preview("Zyte (페이지 확인 S3)", "상품 페이지가 살아 있는지·품절인지와 판매자 판정에 쓸 HTML을 얻는다", sends, scale, [COMMAND.format(month=month)])
+    text = call_preview("Zyte (페이지 확인 S3)", "상품 페이지가 살아 있는지와 판매자 판정에 쓸 HTML을 얻는다", sends, scale, [COMMAND.format(month=month)])
     groups = defaultdict(list)
     for item in planned:
         groups[(item["country"], item["retailer"])].append(item)
@@ -157,8 +157,11 @@ def structured_path_of(html):
 
 
 def marker_status(html, retailer, rules):
-    """리테일러별 표시로 정상 페이지를 품절·판매중단으로 바꾼다. (상태 또는 None, 알릴 말)."""
+    """리테일러별 표시(retailer_markers) 중 페이지 없음 표시(상태가 '없음'으로 시작, 예: MOMOSHOP 안내 화면)만 본다. (상태 또는 None, 알릴 말).
+    D193: 품절, 판매중단 표시는 설정에 남아 있어도 읽지 않는다."""
     for marker in rules["retailer_markers"].get(retailer, []):
+        if not marker["status"].startswith(MISSING_PREFIX):
+            continue
         if "text" in marker and marker["text"] in html:
             return marker["status"], ""
         if "json_regex" not in marker:
@@ -169,7 +172,7 @@ def marker_status(html, retailer, rules):
         try:
             value = json.loads(match.group(1))
         except ValueError:
-            return None, "상품 JSON을 읽지 못해 품절 여부를 확인하지 못함"
+            return None, "상품 JSON을 읽지 못해 페이지 없음 여부를 확인하지 못함"
         for name in marker["path"]:
             value = value.get(name) if isinstance(value, dict) else None
         if value == marker["equals"]:
@@ -178,7 +181,9 @@ def marker_status(html, retailer, rules):
 
 
 def judge_status(html, code, retailer, rules):
-    """(상태, 알릴 말). 차단 > 없음·영구품절 > 리테일러 표시 > 정상 순서로 본다."""
+    """(상태, 알릴 말). 차단 > 없음 > 리테일러별 페이지 없음 표시 > 정상 순서로 본다.
+    D193(2026-12-07): 품절, 판매중단, 영구품절(단종)은 모수에서 보지 않는다(동료의 PDP 판정에서 본다). 그래서 리테일러별 품절 표시는
+    읽지 않고, 410이어도 제목과 단종 문구가 있는 상품 화면(permanent_code, permanent_pattern)은 정상으로 적어 판매자를 읽게 한다."""
     title = title_of(html)
     shell = rules["shell_patterns"].get(retailer)
     if shell and re.search(shell, html):
@@ -188,7 +193,7 @@ def judge_status(html, code, retailer, rules):
         return BLOCKED, ""
     if code in rules["not_found_codes"]:
         if code == rules["permanent_code"] and title and re.search(rules["permanent_pattern"], html, re.I):
-            return rules["permanent_status"], ""
+            return NORMAL, ""
         return f"없음({code})", ""
     if re.match(rules["not_found_title"], title.strip(), re.I):
         return "없음(제목)", ""
@@ -247,7 +252,7 @@ def is_missing(record):
 
 
 def tails_to_open(item, plain):
-    """일반 주소 기록이 페이지 없음일 때만 다시 열 꼬리 주소 목록. 외부 판매자, 차단, 품절이면 열지 않는다(06 문서 2-7a: 일반 주소 기준)."""
+    """일반 주소 기록이 페이지 없음일 때만 다시 열 꼬리 주소 목록. 외부 판매자, 차단이면 열지 않는다(06 문서 2-7a: 일반 주소 기준)."""
     return item.get("fallback_urls", []) if is_missing(plain) else []
 
 

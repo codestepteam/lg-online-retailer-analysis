@@ -100,7 +100,7 @@ def step_counts(flow, rows):
 def osm_counts(flow, osm):
     """OSM 조회 단계(행이 LG BigQuery에만 있음)의 숫자. osm.json counts에서 가져온다."""
     counts = dict(osm["counts"])
-    counts["after_same_url"] = counts["query_rows"] - counts["same_url_excluded"]
+    counts["url_excluded"] = counts["same_url_excluded"] + counts["home_excluded"]  # URL 정리 단계 = 같은 URL(쿼리) + 사이트 첫 화면(파이썬)
     out = {}
     for step in flow["steps"]:
         if step["count_source"] != "osm":

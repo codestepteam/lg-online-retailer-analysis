@@ -11,6 +11,7 @@ import s2_filter as s2
 import s5_judge as s5
 from rules import codes
 from rules.codes import retailers
+from tests.test_s5_judge import d193
 
 RUN = common.RunPaths("2026-11")
 CONFIG = common.load_config(RUN, "product_codes")
@@ -225,6 +226,10 @@ class S5Wiring(unittest.TestCase):
             shutil.rmtree(run_paths.sub("config"))
             shutil.copytree(RUN.sub("config"), run_paths.sub("config"))
             (run_paths.sub("config") / "manual_fixes.json").unlink(missing_ok=True)  # 11월 v2 행번호 보정(M1~M5)은 이 두 행 시험과 무관
+            rules_path = run_paths.sub("config") / "retailer_rules.json"  # D193: 11월 설정의 품절 계열 제외단계를 지운 사본으로 돌린다
+            rules = json.loads(rules_path.read_text(encoding="utf-8"))
+            rules["final"] = d193(rules["final"])
+            rules_path.write_text(json.dumps(rules, ensure_ascii=False), encoding="utf-8")
             spec = common.load_output_spec(run_paths)
             judgments, candidates = run_paths.sub("judgments"), run_paths.sub("candidates")
 
