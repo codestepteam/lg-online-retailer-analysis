@@ -5,7 +5,7 @@ d_brand(검색어 제품군 해석 → 브랜드 이름 → 상품명 맨 앞 �
 → d_category(식기세척기 조사 국가 → 리테일러별 상품명 규칙, URL 분류 규칙의 제품군 밖(D143) → OSM 상품명 제외 단어 → 검색 행 제품군 단어)
 → d_keyword(리테일러별 상품명 규칙, URL 분류 규칙의 부품(D143) → 제외 키워드 → 주소 리셀 표시 → 부품 의심 → 주소 메모).
 
-페이지를 열어야 아는 판단(판매자, 실제 도착 주소)은 S3 이후에 한다. 규칙 값은 회차 폴더의 config에서 읽는다.
+페이지를 열어야 아는 판단(판매자, 접속 후 URL)은 하지 않는다(PDP 판정에서 본다, 2026-12-08). 규칙 값은 회차 폴더의 config에서 읽는다.
 """
 import re
 from collections import Counter
@@ -31,7 +31,7 @@ OSM_FLOW, SEARCH_FLOW = "OSM", "검색"
 SUMMARY_COLUMNS = ["흐름", "국가", "리테일러", "전체", BRAND_STAGE, CATEGORY_STAGE, KEYWORD_STAGE, DUPLICATE_STAGE, KEEP, CHECK]
 # 검색 카드에 따로 있는 브랜드 값(S1b search_cards.csv의 카드에서확인되는브랜드 열, D191). 판정 재료로만 쓰고 내부판 열에는 넣지 않는다.
 CARD_BRAND = "카드에서확인되는브랜드"
-JUDGED_ELSEWHERE = ("브랜드", "제품코드", "페이지상태", "실제URL", "판매자", "판매자구분", "판매자근거")
+JUDGED_ELSEWHERE = ("브랜드", "제품코드")  # S5가 채운다
 
 
 def brand_regex(brand):
@@ -99,7 +99,6 @@ class Rules:
         self.keywords = {country: [(item["type"], item["keyword"], keyword_regex(item["keyword"])) for item in items]
                          for country, items in keywords["keywords"].items()}
         self.brand_regexes = {}
-        self.page_rule_text = {(rule["country"], rule["retailer"]): rule["text"] for rule in retailer_rules["page_rule_text"]}
         self.name_codes = {retailer: [(item["name"], item["stage"], re.compile(item["pattern"]), re.compile(item["unless"]) if item.get("unless") else None, item.get("how", "상품명 약어")) for item in items]
                            for retailer, items in categories.get("retailer_name_codes", {}).items() if not retailer.startswith("_")}
         unknown = sorted({stage for items in self.name_codes.values() for _, stage, *_ in items} - {CATEGORY_STAGE, KEYWORD_STAGE})
@@ -449,15 +448,14 @@ def judge(row, rules, plan=None):
 def judge_all(rows, rules, columns, plan=None):
     """모든 행을 판정하고 내부판 열로 채운다. columns에 단계 열(STEP_COLUMNS)이 있으면 excluded_at·reason_group·kept_by·check_needed도 적는다.
 
-    요청 URL이 같아도 여기서는 중복으로 빼지 않는다(2026-11-23 사용자 결정). 중복은 S5가 접속 후 URL로만 판정한다.
-    S3는 겹치지 않는 요청 URL만 한 번씩 열므로 Zyte 호출 수는 늘지 않는다.
+    요청 URL이 같아도 여기서는 중복으로 빼지 않는다(2026-11-23 사용자 결정). 중복은 S5가 요청 URL로 판정한다(2026-12-08).
     """
     steps = set(STEP_COLUMNS) <= set(columns)
     judged = []
     for number, (row, case) in enumerate(zip(rows, judge_cases(rows, rules, plan)), start=1):
         status, stage, reason, memo = case.result()
         item = {**{name: value for name, value in row.items() if name != CARD_BRAND}, "행번호": str(number), "판정": status, "제외단계": stage, "제외사유": reason, "메모": memo,
-                "페이지확인규칙": rules.page_rule_text.get((row["국가"], row["리테일러"]), ""), **{name: "" for name in JUDGED_ELSEWHERE}}
+                **{name: "" for name in JUDGED_ELSEWHERE}}
         if steps:
             flow_steps.blank(item)
             flow_steps.record(item, case)

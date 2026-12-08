@@ -10,6 +10,8 @@
 
 2026-12-07 같은 날 품절 계열을 모수에서 뺐다(D193, 동료의 PDP 판정에서 본다). S5의 `d_soldout`(품절·판매중단 여부) 단계를 없애고 `d_duplicate`부터 `seq`를 1씩 당겼다(`end` 29 → 28). `d_page`는 페이지 없음만 빼고(`x_page` 제외단계 `④페이지없음`), `d_seller_known`의 리테일러 규칙 중 단계 없이 `memo`만 있는 규칙은 빼지 않고 메모를 남긴다(`x_unknown_seller` 제외단계 `④페이지없음`, `③리리부`). S3는 품절 표시를 상태로 바꾸지 않아 새 회차 `rows.csv`에 `④품절`, `④판매중단`, `④영구품절`이 나오지 않는다. 스키마의 이 값들은 예전 묶음 때문에 남겨 둔다.
 
+2026-12-08 페이지를 여는 단계를 모두 없앴다(D195, 동료의 PDP 판정에서 본다). S34(`page_fetch`, `seller_judge`)와 S5의 `d_page`, `d_category_path`, `d_seller_known`, `d_seller_rule`, `p_check_needed`, `d_seller_excluded`, `d_ey_exception`이 빠졌고 그 단계가 빼던 행은 남는다. S5에는 `d_duplicate`만 남으며 요청 URL(정규화)이 같은 행만 뺀다(사유 틀 `같은 상품(요청 URL 같음, 대표 행 {first})`). `seq`는 `d_duplicate` 15, `end` 18이다. `rows.csv`에서 페이지 열 6개(`페이지확인규칙`, `페이지상태`, `실제URL`, `판매자`, `판매자구분`, `판매자근거`)가 빠지고, `rules.json`에서 `pages`, `sellers`가 빠진다(스키마는 예전 묶음 때문에 선택 항목으로 남긴다).
+
 ## 파일
 
 | 파일 | 내용 | 스키마 |
@@ -74,7 +76,7 @@ python -m pipeline.operations import-pdp-candidate-bundle --month YYYY-MM [--app
 | `flow` | `osm` / `search`(`흐름` OSM/검색) |
 | `excluded_at` | 행을 뺀 단계 id. 포함 행은 빈 값. 수동 보정으로 뺀 행은 그 보정이 대신한 판단 단계(예: Passap 냉장고 → `d_brand`, 회차 `config/manual_fixes.json`의 `excluded_at`) |
 | `reason_group` | 사유 틀: 행마다 달라지는 관찰값(브랜드, 판매자 이름, 걸린 키워드, 주소 조각, 대표 행 번호, 페이지 상태·제목)을 채우기 전 문구. 예: `대상 브랜드 아님({brand})`, `외부 판매자 ({name})`, `리퍼비시 단어 "{word}"(제외키워드 시트)`, `같은 상품(실제 도착 주소 같음, 대표 행 {first})`. 규칙 쪽 이름(제외 유형, 제품군 이름)과 고정 문구는 채운 그대로다. 설정 문구를 쓰는 사유는 설정 문구 그대로 |
-| `kept_by` | 예외로 남긴 단계 id들(`;`로 이음). 남긴 뒤 다른 단계에서 빠진 행도 그대로 둔다 |
+| `kept_by` | 예외로 남긴 단계 id들(`;`로 이음, 2026-12-08부터 `d_bundle_category`, `d_bundle_part`). 남긴 뒤 다른 단계에서 빠진 행도 그대로 둔다 |
 | `check_needed` | `true` / `false`(`판정`이 확인 필요) |
 | `corrected_by` | 수동 보정 id들(`rules.json` `manual_corrections[].id` = 회차 `config/manual_fixes.json`의 `corrections[].id`, `;`로 이음) |
 
@@ -120,18 +122,7 @@ flowchart TD
     d_keyword{"리리부 여부"}
     d_bundle_part{"본 제품+부품 묶음 여부"}
   end
-  subgraph s34["페이지 수집·판매자 판정"]
-    page_fetch["페이지 수집"]
-    seller_judge["판매자 판정"]
-  end
   subgraph s5["최종 판정"]
-    d_page{"페이지 존재 여부"}
-    d_category_path{"페이지 분류 여부"}
-    d_seller_known{"판매자 확인 여부"}
-    d_seller_rule{"예외 규칙 해당 여부"}
-    p_check_needed["확인 필요 표시"]
-    d_seller_excluded{"제외 판매자 여부"}
-    d_ey_exception{"EY 예외 판매자 여부"}
     d_duplicate{"동일 상품 여부"}
   end
   subgraph fix["수동 보정"]
@@ -145,10 +136,6 @@ flowchart TD
   x_brand[("①브랜드 제외")]
   x_category[("②제품군 제외")]
   x_keyword[("③리리부 제외")]
-  x_page[("④페이지없음")]
-  x_category_path[("②제품군, ③리리부(페이지 분류) 제외")]
-  x_unknown_seller[("④페이지없음·리리부")]
-  x_seller[("③리리부(판매자) 제외")]
   x_duplicate[("④중복 제외")]
   start --> config
   config --> d_osm
@@ -168,24 +155,9 @@ flowchart TD
   d_category -. 곁가지 .-> d_bundle_category
   d_bundle_category --> d_keyword
   d_keyword -- 예 --> x_keyword
-  d_keyword -- 아니오 --> page_fetch
+  d_keyword -- 아니오 --> d_duplicate
   d_keyword -. 곁가지 .-> d_bundle_part
-  d_bundle_part --> page_fetch
-  page_fetch --> seller_judge
-  seller_judge --> d_page
-  d_page -- 아니오 --> x_page
-  d_page -- 예 --> d_category_path
-  d_category_path -- 예 --> x_category_path
-  d_category_path -- 아니오 --> d_seller_known
-  d_seller_known -- 예 --> d_seller_excluded
-  d_seller_known -- 아니오 --> d_seller_rule
-  d_seller_rule -- 예 --> x_unknown_seller
-  d_seller_rule -- 아니오 --> p_check_needed
-  p_check_needed --> d_seller_excluded
-  d_seller_excluded -- 예 --> d_ey_exception
-  d_seller_excluded -- 아니오 --> d_duplicate
-  d_ey_exception -- 예 --> d_duplicate
-  d_ey_exception -- 아니오 --> x_seller
+  d_bundle_part --> d_duplicate
   d_duplicate -- 예 --> x_duplicate
   d_duplicate -- 아니오 --> manual_fix
   manual_fix --> final

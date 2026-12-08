@@ -92,8 +92,30 @@ class OutputSpec:
         return self.all_share_columns
 
 
-def load_output_spec(run):
+# 페이지를 열어야 나오는 열. 2026-12-08부터 페이지를 열지 않으므로(판단은 PDP 판정에서 본다) 내부판, 공유본에 넣지 않는다.
+# 전월 output.json을 복사해 이 열이 남아 있어도 load_output_spec이 빼고 읽는다(공유본 이름으로 바뀐 열, 이 열에서 정해지는 덧붙인 열도 함께).
+PAGE_COLUMNS = ("페이지확인규칙", "페이지상태", "실제URL", "판매자", "판매자구분", "판매자근거")
+
+
+def without_page_columns(raw):
+    """output.json 값에서 PAGE_COLUMNS와 그 공유본 이름, 그 열에서 정해지는 share_extra_columns를 뺀 사본."""
+    raw = dict(raw)
+    shared = {raw.get("share_renames", {}).get(name, name) for name in PAGE_COLUMNS}
+    extra = {name: rule for name, rule in raw.get("share_extra_columns", {}).items() if rule.get("from") not in shared}
+    gone = shared | (set(raw.get("share_extra_columns", {})) - set(extra))
+    raw["internal_columns"] = [name for name in raw["internal_columns"] if name not in PAGE_COLUMNS]
+    raw["share_columns"] = [name for name in raw["share_columns"] if name not in shared]
+    raw["share_extra_columns"] = extra
+    if "share_columns_xlsx" in raw:
+        raw["share_columns_xlsx"] = [name for name in raw["share_columns_xlsx"] if name not in gone]
+    return raw
+
+
+def load_output_spec(run, keep_page_columns=False):
+    """회차 output.json의 열 약속. 페이지 열(PAGE_COLUMNS)은 빼고 읽는다. keep_page_columns=True는 예전 파일(10월, 11월 공유본)을 그대로 비교할 때만 쓴다."""
     raw = load_config(run, "output")
+    if not keep_page_columns:
+        raw = without_page_columns(raw)
     try:
         spec = OutputSpec(
             tuple(raw["internal_columns"]), tuple(raw["share_columns"]), raw["share_renames"],

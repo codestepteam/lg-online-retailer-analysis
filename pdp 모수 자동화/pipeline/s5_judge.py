@@ -1,15 +1,12 @@
-"""S5 최종 판정: S2 결과에 페이지 상태·판매자를 합쳐 내부판을 만든다.
+"""S5 최종 판정: 1차 필터(S2)에서 남은 행끼리 요청 URL 중복을 보고, 브랜드·제품코드를 채워 내부판을 만든다.
 
-판정 순서는 bundle/flow.json의 s5 본선 판단 단계(seq 순, 단계 안에서는 checks 순)가 정한다(flow_steps.py). 지금 순서:
-d_page(페이지 기록 → 페이지 없음 → 규칙 없는 상태) → d_category_path(페이지 분류의 제품군 밖 → 액세서리) → d_seller_known → d_seller_excluded
-→ d_duplicate(행 전체). 한 행은 처음 걸린 단계에서 멈춘다.
-페이지가 없으면 판매자를 읽을 수 없으므로 그 상태로 바로 제외한다. 규칙 값은 retailer_rules.json의 final 절에서 읽는다.
-D193(2026-12-07): 품절, 판매중단, 영구품절(단종), 구매 불가는 보지 않는다(동료의 PDP 판정에서 본다). 설정에 그 제외단계가 남아 있으면 멈춘다(check_settings).
+페이지를 열지 않는다(2026-12-08 사용자 결정). 페이지 상태, 페이지 분류, 판매자, 접속 후 URL로 하던 판단과 그 값은
+상연님의 PDP 판정에서 본다. 그 판단으로 빠지던 행은 이제 빠지지 않고 남는다.
+판정 순서는 bundle/flow.json의 s5 본선 판단 단계가 정한다(flow_steps.py). 지금은 d_duplicate(요청 URL이 같은 앞 행만 남김) 하나다.
+검색 행의 브랜드·제품코드는 검색 카드 브랜드와 상품명에서 읽는다(페이지 원본이 없다).
 판정 뒤 회차 설정 manual_fixes.json의 수동 보정(manual_fix.py)을 적용한다.
 """
-import json
 import re
-from html import unescape
 from collections import Counter
 from datetime import date
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -21,9 +18,7 @@ from flow_steps import STEP_COLUMNS, whole_rows
 from rules import codes
 from rules.codes.retailers import CARD
 from s2_filter import CHECK, DUPLICATE_STAGE, EXCLUDE, KEEP, OSM_FLOW, brand_prefix
-from s4_sellers import NORMAL_PAGE, html_reader
 
-UNKNOWN_KIND = "확인불가"
 NULL_VALUES = ("", "\\N")
 OSM_FILE = "osm_candidates.csv"
 CODE_EVIDENCE_NAME = "product_code_evidence.csv"
@@ -31,174 +26,16 @@ CODE_EVIDENCE_COLUMNS = ["행번호", "국가", "리테일러", "URL", "상품�
 INTERNAL_NAME = "전체판정_내부_{rows}행_{date}.csv"
 PREVIOUS_INCLUDED = "포함"
 VS_COLUMNS = ["국가", "리테일러", "전월 포함", "이번 달 포함", "공통", "새로 포함", "빠짐"]
+# 요청 URL이 그대로 같은 중복의 사유. 회차 설정 dedupe.reasons.url은 예전(접속 후 URL 비교) 문구라 쓰지 않는다.
+URL_REASON = "같은 상품(요청 URL 같음, 대표 행 {first})"
 
 
 def add_memo(row, text):
     row["메모"] = "; ".join(part for part in (row["메모"], text) if part)
 
 
-def exclude(row, stage, reason, case=None, template=None):
-    """제외로 적는다. case가 있으면 지금 단계 id와 사유 틀(template, 없으면 사유)을 남기고 그 행의 뒤 검사를 멈춘다."""
+def exclude(row, stage, reason):
     row["판정"], row["제외단계"], row["제외사유"] = EXCLUDE, stage, reason
-    if case is not None:
-        case.excluded(reason if template is None else template)
-
-
-def effective_status(row, page, settings):
-    """저장된 상태를 주소 기준으로 보정한다: not-found 주소로 간 페이지와, 사람이 직접 열어도 차단 화면만 나와 없는 페이지로 친 경우(D068)."""
-    status = page["status"]
-    if re.search(settings["not_found_url"], row["실제URL"]):
-        return settings["not_found_status"]
-    if status == settings["block_status"] and row["리테일러"] in settings["block_as_missing_retailers"] and page.get("method") in settings["block_as_missing_methods"]:
-        return f'없음({status})'
-    return status
-
-
-def page_outcome(status, settings, retailer=None):
-    """상태 앞부분이 맞는 처리. 리테일러가 적힌 항목(그 리테일러 화면 문구를 사유에 씀, 11-24 Magalu)을 먼저 본다."""
-    items = [item for item in settings["page_outcomes"] if status.startswith(item["status_prefix"]) and item.get("retailer") in (None, retailer)]
-    return next((item for item in items if item.get("retailer") == retailer), None) or next(iter(items), None)
-
-
-def exception_for(row, name, kind, exceptions):
-    for rule in exceptions:
-        if rule["retailer"] != row["리테일러"] or rule.get("country", row["국가"]) != row["국가"]:
-            continue
-        if ("sellers" in rule and name not in rule["sellers"]) or ("kinds" in rule and kind not in rule["kinds"]) or name in rule.get("not_sellers", ()):
-            continue
-        return rule
-    return None
-
-
-REMOVED_STAGES = ("④영구품절", "④품절", "④판매중단")  # D193: 모수에서 보지 않는 품절 계열 제외단계
-
-
-def check_settings(settings):
-    """final 설정에 품절 계열 제외단계(D193)가 남아 있으면 멈춘다. 전월 설정을 그대로 복사했을 때 걸러 내려는 것이다."""
-    left = [f'{key}: {item.get("retailer", "")} {item.get("status_prefix", item.get("evidence", ""))} → {item["stage"]}'
-            for key in ("page_outcomes", "unknown_seller_outcomes") for item in settings[key] if item.get("stage") in REMOVED_STAGES]
-    if left:
-        raise ConfigError("D193: 품절, 판매중단, 영구품절은 모수에서 빼지 않습니다. retailer_rules.json final에서 지우거나 memo로 바꾸세요: " + "; ".join(left))
-    return settings
-
-
-def unknown_outcome(row, evidence, settings):
-    for rule in settings["unknown_seller_outcomes"]:
-        if rule["retailer"] == row["리테일러"] and rule.get("country", row["국가"]) == row["국가"] and rule.get("evidence", "") in evidence and rule.get("url_contains", "") in row["URL"]:
-            return rule
-    return None
-
-
-def category_exclusion(row, path, rules):
-    """페이지 분류 경로가 조사 제품군 밖이면 (제외단계, 제외사유). 아니면 None."""
-    found = category_exclusion_hit(row, path, rules)
-    return found[:2] if found else None
-
-
-def category_exclusion_hit(row, path, rules):
-    """category_exclusion과 같고 사유 틀(설정 문구)까지 (제외단계, 제외사유, 사유 틀)로 돌려준다."""
-    for rule in rules:
-        if rule["retailer"] != row["리테일러"] or not path:
-            continue
-        found = re.search(rule["pattern"], path)
-        if found:
-            return rule["stage"], rule["reason"].format(hit=found.group(0)), rule["reason"]
-    return None
-
-
-def exclude_for_page(row, outcome, status, page, settings, case=None):
-    exclude(row, outcome["stage"], outcome["reason"].format(status=status, title=page.get("title", "")[:settings["title_chars"]]), case, outcome["reason"])
-
-
-class Page(flow_steps.Case):
-    """S5 한 행의 판정 진행: 페이지 기록(page), 판매자 행(seller), 주소로 보정한 상태(status)와 그 처리(outcome)."""
-
-    def __init__(self, row, page, seller):
-        super().__init__(row, page=page, seller=seller, status="", outcome=None)
-
-
-# 판정 함수(검사 id → 함수). 순서는 bundle/flow.json이 정한다. 행 검사는 (case, settings), 전체 검사는 (rows, settings, 단계 id).
-def check_page_recorded(case, settings):
-    """페이지 확인 기록이 없으면 확인 필요. 있으면 페이지·판매자 열을 채우고 상태 처리를 찾아 둔다."""
-    row, page, seller = case.row, case.page, case.seller
-    if page is None:
-        row["판정"] = CHECK
-        add_memo(row, settings["no_page_memo"])
-        case.stop()
-        return
-    row["페이지상태"], row["실제URL"] = page["status"], page.get("final_url") or row["URL"]
-    if seller:
-        row["판매자"], row["판매자구분"], row["판매자근거"] = seller["판매자"], seller["판매자구분"], seller["근거"][:settings["evidence_chars"]]
-    case.status = effective_status(row, page, settings)
-    case.outcome = page_outcome(case.status, settings, row["리테일러"])
-
-
-def check_page_outcome(case, settings):
-    if case.page is not None and case.outcome:
-        exclude_for_page(case.row, case.outcome, case.status, case.page, settings, case)
-
-
-def check_page_unknown(case, settings):
-    if case.page is not None and case.status != NORMAL_PAGE and not case.outcome:
-        case.row["판정"] = CHECK
-        add_memo(case.row, f"페이지 {case.status}")
-        case.stop()
-
-
-def category_path(case):
-    # 이미 저장된 분류 경로에 HTML 기호('Př&#237;slušenstv&#237;')가 남아 있을 수 있어 풀고 비교한다(11-24 ALZA)
-    return unescape(case.page.get("category_path", "") or "")
-
-
-def check_path_category(case, settings):
-    """페이지 분류 경로가 조사 제품군 밖이면 뺀다(category_exclusions)."""
-    if case.page is None:
-        return
-    found = category_exclusion_hit(case.row, category_path(case), settings.get("category_exclusions", []))
-    if found:
-        exclude(case.row, found[0], found[1], case, found[2])
-
-
-def check_path_accessory(case, settings):
-    """페이지 분류 경로에 리테일러의 액세서리 분류 이름이 있으면 부품으로 뺀다(accessory_category)."""
-    if case.page is None:
-        return
-    word = settings["accessory_category"].get(case.row["리테일러"])
-    if word and word in category_path(case):
-        exclude(case.row, "③리리부", settings["accessory_reason"], case)
-
-
-def check_seller_known(case, settings):
-    """판매자를 확인하지 못했으면 리테일러 규칙(unknown_seller_outcomes)대로 빼거나 메모를 남겨 남기고, 규칙 밖이면 확인 필요로 두고 다음 검사로 간다."""
-    row, seller = case.row, case.seller
-    if case.page is None or (seller is not None and seller["판매자구분"] != UNKNOWN_KIND):
-        return
-    outcome = unknown_outcome(row, seller["근거"], settings) if seller else None
-    if outcome and outcome.get("stage"):
-        exclude(row, outcome["stage"], outcome["reason"], case)
-        return
-    if outcome:  # D193: 단계 없이 memo만 적힌 규칙은 빼지 않고 메모를 남겨 남긴다(예: Amazon 현재 구매 불가)
-        add_memo(row, outcome["memo"])
-        return
-    row["판정"] = CHECK
-    add_memo(row, settings["unknown_seller_memo"])
-
-
-def check_seller_excluded(case, settings):
-    """외부 판매자·브랜드 공식점·리퍼·중고면 뺀다. EY 예외 판매자(include_exceptions)면 메모를 남기고 남긴다(d_ey_exception)."""
-    row, seller = case.row, case.seller
-    if case.page is None or seller is None or seller["판매자구분"] == UNKNOWN_KIND:
-        return
-    name, kind = seller["판매자"], seller["판매자구분"]
-    label = settings["excluded_seller_types"].get(kind)
-    if label is None:
-        return
-    rule = exception_for(row, name, kind, settings["include_exceptions"])
-    if rule:
-        add_memo(row, rule["memo"])
-        case.keep("d_ey_exception")
-        return
-    exclude(row, "③리리부", f"{label} ({name})", case, f"{label} ({{name}})")
 
 
 @whole_rows
@@ -206,9 +43,7 @@ def check_duplicate(rows, settings, step="d_duplicate"):
     remove_duplicates(rows, settings["dedupe"], step)
 
 
-CHECKS = {"page_recorded": check_page_recorded, "page_outcome": check_page_outcome, "page_unknown": check_page_unknown,
-          "path_category": check_path_category, "path_accessory": check_path_accessory, "d_seller_known": check_seller_known, "d_seller_excluded": check_seller_excluded,
-          "d_duplicate": check_duplicate}
+CHECKS = {"d_duplicate": check_duplicate}
 STAGE = "s5"
 _PLANS = {}
 
@@ -220,28 +55,6 @@ def plan_for(flow=None):
             _PLANS[None] = flow_steps.Plan(flow_steps.load_flow(), STAGE, CHECKS)
         return _PLANS[None]
     return flow_steps.Plan(flow, STAGE, CHECKS)
-
-
-def row_plan(plan):
-    """행 하나에만 쓰는 계획(전체 검사 빼고)."""
-    single = object.__new__(flow_steps.Plan)
-    single.__dict__.update(plan.__dict__)
-    single.order = [item for item in plan.order if not getattr(item[2], "whole_rows", False)]
-    return single
-
-
-def store(case):
-    """판정 결과의 단계 기록을 행에 적는다(행에 단계 열이 있을 때만)."""
-    if flow_steps.has_step_columns(case.row):
-        flow_steps.record(case.row, case)
-
-
-def judge_row(row, page, seller, settings, plan=None):
-    """제외되지 않은 행 하나에 페이지·판매자 판정을 적용한다(중복은 보지 않는다)."""
-    case = Page(row, page, seller)
-    row_plan(plan or plan_for()).run([case], settings)
-    store(case)
-    return case
 
 
 def drop_params(url, names):
@@ -257,7 +70,7 @@ def norm(url, dedupe):
 
 
 def duplicate_keys(url, retailer, dedupe):
-    """(비교 키, 정규화한 원래 주소, 비교 방식). 방식은 page_id(주소 속 리테일러 내 제품 페이지 식별자, D150)·tail(꼬리표 제거)·url 중 하나다."""
+    """(비교 키, 정규화한 원래 URL, 비교 방식). 방식은 page_id(URL 속 리테일러 내 페이지 id, D150)·tail(꼬리표 제거)·url 중 하나다."""
     raw = norm(url, dedupe)
     tail = dedupe.get("tail_pattern", {}).get(retailer)
     if tail and re.search(tail, url, re.I):  # Lazada ___{compress…} 꼬리(D151): 떼고 비교한다
@@ -271,22 +84,22 @@ def duplicate_keys(url, retailer, dedupe):
 
 
 def remove_duplicates(rows, dedupe, step="d_duplicate"):
-    """제외되지 않은 행끼리 같은 국가·리테일러 안에서 실제 도착 주소가 같으면 앞 행만 남긴다. 대표 주소(canonical)는 쓰지 않는다.
-    꼬리 주소(설정 tail_pattern, D151) 행은 꼬리 없는 행보다 뒤에 본다. 그래서 둘 다 있으면 꼬리 주소 행이 빠진다."""
+    """제외되지 않은 행끼리 같은 국가·리테일러 안에서 요청 URL(URL 열)이 같으면 앞 행만 남긴다. 페이지를 열지 않으므로 접속 후 URL은 보지 않는다.
+    꼬리 URL(설정 tail_pattern, D151) 행은 꼬리 없는 행보다 뒤에 본다. 그래서 둘 다 있으면 꼬리 URL 행이 빠진다."""
     first = {}
 
     def has_tail(row):
         tail = dedupe.get("tail_pattern", {}).get(row["리테일러"])
-        return bool(tail and re.search(tail, row["실제URL"] or row["URL"], re.I))
+        return bool(tail and re.search(tail, row["URL"], re.I))
 
     for row in sorted(rows, key=has_tail):  # 정렬은 안정적이라 꼬리 없는 행끼리, 꼬리 행끼리는 원래 순서를 지킨다
         if row["판정"] == EXCLUDE:
             continue
-        key, raw, how = duplicate_keys(row["실제URL"] or row["URL"], row["리테일러"], dedupe)
+        key, raw, how = duplicate_keys(row["URL"], row["리테일러"], dedupe)
         scope = (row["국가"], row["리테일러"], key)
         if scope in first:
             number, first_raw = first[scope]
-            template = dedupe["reasons"]["url" if raw == first_raw else how]
+            template = URL_REASON if raw == first_raw else dedupe["reasons"][how]
             exclude(row, DUPLICATE_STAGE, template.format(first=number))
             if flow_steps.has_step_columns(row):
                 row["excluded_at"], row["reason_group"] = step, template
@@ -298,17 +111,6 @@ def osm_codes(path, prefix=None):
     """OSM 후보 순서대로 (원본 주소, 브랜드, 제품코드). 제품코드는 MPC, 없으면 MODEL_DEDUP_KEY(D082). 브랜드는 osm_brand_prefix 리테일러면 맨 앞 영문 단어(D144)."""
     _, rows = read_csv(path)
     return [(row["RAW_URL"], brand_prefix(row["BRAND"], row.get("RTLR_NAME", "").strip(), prefix), next((row[name].strip().upper() for name in ("MPC", "MODEL_DEDUP_KEY") if row[name] not in NULL_VALUES), "")) for row in rows]
-
-
-def page_text_reader(run, pages):
-    """검색 행의 저장 HTML을 읽는 함수. 그 주소를 받지 못했으면 None."""
-    read_html = html_reader(run.sub("html"))
-
-    def read(row):
-        page = pages.get(row["URL"])
-        return read_html(page) if page and page.get("html_file") else None
-
-    return read
 
 
 def card_brands(folder):
@@ -351,27 +153,15 @@ def code_evidence(rows, found):
              "브랜드 찾은곳": found[row["행번호"]][2], "제품코드 찾은곳": found[row["행번호"]][3]} for row in rows if row["흐름"] != OSM_FLOW]
 
 
-def page_for(row, pages, sellers):
-    """(페이지 기록, 판매자 행, 메모). 꼬리 주소 행이고 S3가 그 꼬리 주소를 다시 열었으면(일반 주소가 페이지 없음, D158) 그 결과를 쓴다.
-    일반 주소 행은 일반 주소 결과 그대로다(일반 주소가 페이지 없음이면 ④페이지없음)."""
-    raw = row.get("원본URL") or row["URL"]
-    tail = pages.get(raw) if raw != row["URL"] else None
-    if tail and tail.get("fallback_from_status"):
-        return tail, sellers.get(raw), f"일반 주소 {tail['fallback_from_status']}, 꼬리 주소로 다시 엶"
-    return pages.get(row["URL"]), sellers.get(row["URL"]), ""
+def no_page(row):
+    """페이지를 열지 않으므로 브랜드·제품코드 추출에 넘길 페이지 원본은 늘 없다."""
+    return None
 
 
-def judge_all(rows, pages, sellers, settings, plan=None):
-    """S2에서 빠지지 않은 행을 flow.json 순서대로 판정한다(중복은 행 전체로)."""
-    cases = []
-    for row in rows:
-        if row["판정"] != EXCLUDE:
-            page, seller, memo = page_for(row, pages, sellers)
-            add_memo(row, memo)
-            cases.append(Page(row, page, seller))
+def judge_all(rows, settings, plan=None):
+    """S2에서 빠지지 않은 행을 flow.json 순서대로 판정한다(지금은 요청 URL 중복 하나, 행 전체로)."""
+    cases = [flow_steps.Case(row) for row in rows if row["판정"] != EXCLUDE]
     (plan or plan_for()).run(cases, settings, rows)
-    for case in cases:
-        store(case)
     if "category_by_name" in settings:
         relabel_categories(rows, settings["category_by_name"])
     return rows
@@ -427,20 +217,15 @@ def render_compare(month, previous_name, table):
     return "\n".join(lines) + "\n"
 
 
-def load_pages(path):
-    with open(path, encoding="utf-8") as stream:
-        return {record["url"]: record for record in map(json.loads, filter(str.strip, stream))}
-
-
 def main(argv):
-    parser = new_parser("S5 최종 판정: 페이지 상태·판매자·실제 주소 중복")
+    parser = new_parser("S5 최종 판정: 요청 URL 중복, 브랜드·제품코드(페이지를 열지 않음)")
     parser.add_argument("--date", default=date.today().strftime("%Y%m%d"), help="파일명에 쓸 날짜(YYYYMMDD)")
     args = parser.parse_args(argv)
     run = RunPaths(args.month).create()
     logger = get_logger(run, "s5")
     spec = load_output_spec(run)
     judgments, final = run.sub("judgments"), run.sub("final")
-    needed = [judgments / "step1.csv", judgments / "pages.jsonl", judgments / "sellers.csv", run.sub("candidates") / OSM_FILE]
+    needed = [judgments / "step1.csv", run.sub("candidates") / OSM_FILE]
     missing = [str(path) for path in needed if not path.exists()]
     if missing:
         raise ConfigError("S5 입력이 없습니다: " + ", ".join(missing))
@@ -457,12 +242,9 @@ def main(argv):
     if outputs_ready([internal, summary, compare], args.force):
         logger.info("출력이 이미 있어 건너뜁니다(다시 하려면 --force)")
         return 0
-    pages = load_pages(needed[1])
-    _, seller_rows = read_csv(needed[2])
-    sellers = {row["요청URL"]: row for row in seller_rows}
-    judge_all(rows, pages, sellers, check_settings(load_config(run, "retailer_rules")["final"]), plan)
-    found = search_codes(rows, page_text_reader(run, pages), load_config(run, "product_codes"), card_brands(run.sub("candidates")))
-    fill_codes(rows, osm_codes(needed[3], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
+    judge_all(rows, load_config(run, "retailer_rules")["final"], plan)
+    found = search_codes(rows, no_page, load_config(run, "product_codes"), card_brands(run.sub("candidates")))
+    fill_codes(rows, osm_codes(needed[1], load_config(run, "retailer_rules")["common"].get("osm_brand_prefix")), found)
     corrected = manual_fix.apply(rows, fixes)
     logger.info("수동 보정 적용: %s", corrected or "없음")
     for row in rows:

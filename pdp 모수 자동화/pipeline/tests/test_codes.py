@@ -1,4 +1,6 @@
-"""검색 행 브랜드·제품코드 추출: 설정 연결과, 페이지가 있을 때 페이지 값을 먼저 쓰는지를 작은 가짜 HTML로 본다."""
+"""검색 행 브랜드·제품코드 추출: 설정 연결과, 페이지가 있을 때 페이지 값을 먼저 쓰는지를 작은 가짜 HTML로 본다.
+
+2026-12-08부터 S5는 페이지를 읽지 않는다(페이지 읽기는 PDP 판정). 추출 함수의 페이지 경로 시험은 함수 자체를 위해 남긴다."""
 import json
 import pathlib
 import shutil
@@ -11,7 +13,6 @@ import s2_filter as s2
 import s5_judge as s5
 from rules import codes
 from rules.codes import retailers
-from tests.test_s5_judge import d193
 
 RUN = common.RunPaths("2026-11")
 CONFIG = common.load_config(RUN, "product_codes")
@@ -218,18 +219,14 @@ class S5CardBrands(unittest.TestCase):
 
 
 class S5Wiring(unittest.TestCase):
-    """가짜 회차 폴더로 S5 main 전체를 지나가 추출 결과가 내부 CSV·근거 CSV에 들어가는지 본다."""
+    """가짜 회차 폴더로 S5 main 전체를 지나가 추출 결과가 내부 CSV·근거 CSV에 들어가는지 본다. 페이지 파일 없이 돈다."""
 
-    def test_main_fills_codes_from_saved_page_and_writes_evidence(self):
+    def test_main_fills_codes_without_pages_and_writes_evidence(self):
         with tempfile.TemporaryDirectory() as folder:
             run_paths = common.RunPaths("2026-11", pathlib.Path(folder)).create()
             shutil.rmtree(run_paths.sub("config"))
             shutil.copytree(RUN.sub("config"), run_paths.sub("config"))
             (run_paths.sub("config") / "manual_fixes.json").unlink(missing_ok=True)  # 11월 v2 행번호 보정(M1~M5)은 이 두 행 시험과 무관
-            rules_path = run_paths.sub("config") / "retailer_rules.json"  # D193: 11월 설정의 품절 계열 제외단계를 지운 사본으로 돌린다
-            rules = json.loads(rules_path.read_text(encoding="utf-8"))
-            rules["final"] = d193(rules["final"])
-            rules_path.write_text(json.dumps(rules, ensure_ascii=False), encoding="utf-8")
             spec = common.load_output_spec(run_paths)
             judgments, candidates = run_paths.sub("judgments"), run_paths.sub("candidates")
 
@@ -237,21 +234,16 @@ class S5Wiring(unittest.TestCase):
                 return {**{column: "" for column in spec.internal_columns}, "행번호": number, "URL": url, "원본URL": url, "흐름": flow, "국가": country, "리테일러": retailer, "상품명": name, "제품군": "REF", "판정": s2.KEEP}
 
             common.write_csv(judgments / "step1.csv", list(spec.internal_columns), [
-                item("1", "https://me/1", "검색", "Poland", "MEDIAEXPERT", "Lodówka bez kodu"),
+                item("1", "https://me/1", "검색", "Poland", "MEDIAEXPERT", "Lodówka Beko B5RCNE406HXB"),
                 item("2", "https://osm/2", s2.OSM_FLOW, "Germany", "OTTO", "LG fridge"),
             ])
-            (run_paths.sub("html") / "me1.html").write_text(ld({"@type": "Product", "brand": {"name": "Beko"}, "model": "b5rcne406hxb"}), encoding="utf-8")
-            pages = [{"url": "https://me/1", "status": "정상", "final_url": "https://me/1", "title": "", "html_file": "me1.html", "method": "zyte_html"},
-                     {"url": "https://osm/2", "status": "정상", "final_url": "https://osm/2", "title": "", "html_file": "", "method": "zyte_html"}]
-            (judgments / "pages.jsonl").write_text("".join(json.dumps(page, ensure_ascii=False) + "\n" for page in pages), encoding="utf-8")
-            common.write_csv(judgments / "sellers.csv", ["요청URL", "판매자", "판매자구분", "근거"], [])
             common.write_csv(candidates / "osm_candidates.csv", ["RAW_URL", "BRAND", "MPC", "MODEL_DEDUP_KEY"], [{"RAW_URL": "https://osm/2", "BRAND": " lg ", "MPC": " gn1 ", "MODEL_DEDUP_KEY": ""}])
 
             with mock.patch.object(s5, "RunPaths", lambda month: run_paths), mock.patch("urllib.request.urlopen", side_effect=AssertionError("호출 금지")):
                 self.assertEqual(s5.main(["--month", "2026-11", "--date", "20261109"]), 0)
 
             _, evidence = common.read_csv(judgments / s5.CODE_EVIDENCE_NAME)
-            self.assertEqual([(row["행번호"], row["브랜드"], row["제품코드"], row["브랜드 찾은곳"], row["제품코드 찾은곳"]) for row in evidence], [("1", "BEKO", "B5RCNE406HXB", "페이지", "페이지")])
+            self.assertEqual([(row["행번호"], row["브랜드"], row["제품코드"], row["브랜드 찾은곳"], row["제품코드 찾은곳"]) for row in evidence], [("1", "BEKO", "B5RCNE406HXB", "상품명", "상품명")])
             _, rows = common.read_csv(run_paths.sub("final") / s5.INTERNAL_NAME.format(rows=2, date="20261109"))
             self.assertEqual([(row["브랜드"], row["제품코드"]) for row in rows], [("BEKO", "B5RCNE406HXB"), ("LG", "GN1")])
 

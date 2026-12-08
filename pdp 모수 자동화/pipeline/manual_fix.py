@@ -20,7 +20,7 @@ import flow_steps
 from common import ConfigError
 
 FILE_NAME = "manual_fixes.json"
-EDITABLE = ("판정", "제외단계", "제외사유", "메모", "브랜드", "제품코드", "제품군", "판매자", "판매자구분", "판매자근거", "실제URL")
+EDITABLE = ("판정", "제외단계", "제외사유", "메모", "브랜드", "제품코드", "제품군")  # 페이지 열(판매자, 접속 후 URL)은 2026-12-08부터 없다
 STATUSES = ("남김", "확인 필요", "제외")
 EXCLUDE = "제외"
 

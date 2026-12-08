@@ -5,7 +5,7 @@ import sys
 from common import RunPaths
 
 STEPS = {"s0": "s0_config", "s1a": "s1a_osm", "s1b": "s1b_search", "s2": "s2_filter",
-         "s3": "s3_pages", "s4": "s4_sellers", "s5": "s5_judge", "s6": "s6_share", "next": "make_next_version", "bundle": "bundle_export", "bundle-upload": "bundle_upload"}
+         "s5": "s5_judge", "s6": "s6_share", "next": "make_next_version", "bundle": "bundle_export", "bundle-upload": "bundle_upload"}
 
 
 def main(argv):

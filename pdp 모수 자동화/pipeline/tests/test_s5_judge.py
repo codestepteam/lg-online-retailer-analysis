@@ -1,29 +1,16 @@
-"""WP7 S5: 판정 순서, 예외 포함, 실제 주소 중복, 브랜드·제품코드, 그리고 v5 재현."""
+"""S5: 페이지를 열지 않는 최종 판정(2026-12-08). 요청 URL 중복, 상품명 제품군, 브랜드·제품코드."""
 import json
-import re
 import tempfile
 import unittest
-from collections import Counter
 from pathlib import Path
-from unittest import mock
 
 import common
+import flow_steps
 import s2_filter as s2
 import s5_judge as s5
 
 RUN = common.RunPaths("2026-11")
-NOVEMBER = common.load_config(RUN, "retailer_rules")["final"]
-
-
-def d193(final):
-    """11월 설정을 D193(품절 계열을 모수에서 보지 않음)에 맞게 바꾼 사본: 품절 계열 페이지 처리는 지우고, 판매자 미확인 규칙은 메모만 남긴다."""
-    removed = s5.REMOVED_STAGES
-    unknown = [{**{k: v for k, v in rule.items() if k not in ("stage", "reason")}, "memo": f"판매자 확인 불가: {rule['reason']}"}
-               if rule["stage"] in removed else rule for rule in final["unknown_seller_outcomes"]]
-    return {**final, "page_outcomes": [item for item in final["page_outcomes"] if item["stage"] not in removed], "unknown_seller_outcomes": unknown}
-
-
-SETTINGS = d193(NOVEMBER)
+SETTINGS = common.load_config(RUN, "retailer_rules")["final"]
 SPEC = common.load_output_spec(RUN)
 
 
@@ -32,96 +19,43 @@ def row(number="1", retailer="ALZA", country="Czech Republic", url="https://x/1"
     return {**base, "행번호": number, "흐름": s2.SEARCH_FLOW, "국가": country, "리테일러": retailer, "URL": url, "원본URL": url, "판정": status, **fields}
 
 
-def page(status="정상", url="https://x/1", **fields):
-    return {"url": url, "status": status, "final_url": url, "title": "제목", **fields}
+class NoPage(unittest.TestCase):
+    """페이지를 열어서 하던 판단(페이지 없음, 페이지 분류, 판매자, EY 예외 판매자, 접속 후 URL 중복)이 없어 그 이유로 빠지는 행이 없다."""
+
+    def test_only_duplicate_step_is_left(self):
+        self.assertEqual(s5.plan_for().step_ids, ["d_duplicate"])
+        self.assertEqual(set(s5.CHECKS), {"d_duplicate"})
+
+    def test_rows_kept_by_s2_stay_kept(self):
+        rows = [row("1", "FALABELLA", "Peru", "https://f/falabella-pe/product/1/a/1"), row("2", "AMAZON", "Germany", "https://www.amazon.de/dp/B0FKBY2ZV4"),
+                row("3", "DARTY", "France", "https://www.darty.com/p.html", status=s2.CHECK, 메모="대상 브랜드 2개")]
+        s5.judge_all(rows, SETTINGS)
+        self.assertEqual([(r["판정"], r["제외단계"], r["제외사유"]) for r in rows], [(s2.KEEP, "", ""), (s2.KEEP, "", ""), (s2.CHECK, "", "")])
+
+    def test_s2_exclusions_stay(self):
+        rows = [row("1", status=s2.EXCLUDE, 제외단계="①브랜드", 제외사유="대상 브랜드 아님(X)")]
+        s5.judge_all(rows, SETTINGS)
+        self.assertEqual((rows[0]["판정"], rows[0]["제외단계"]), (s2.EXCLUDE, "①브랜드"))
+
+    def test_duplicate_records_step(self):
+        rows = [flow_steps.blank(row("1", "AO", "United Kingdom", "https://ao.com/p")), flow_steps.blank(row("2", "AO", "United Kingdom", "https://ao.com/p"))]
+        s5.judge_all(rows, SETTINGS)
+        self.assertEqual((rows[1]["제외단계"], rows[1]["excluded_at"], rows[1]["reason_group"]), ("④중복", "d_duplicate", s5.URL_REASON))
+
+    def test_codes_get_no_page(self):
+        self.assertIsNone(s5.no_page(row()))
 
 
-def seller(name="Shop", kind="외부판매자", evidence="근거"):
-    return {"판매자": name, "판매자구분": kind, "근거": evidence}
+class PageColumns(unittest.TestCase):
+    """전월 output.json에 페이지 열이 남아 있어도 내부판, 공유본에서 빠진다."""
 
+    def test_internal_and_share_columns_have_no_page_columns(self):
+        names = set(SPEC.internal_columns) | set(SPEC.all_share_columns) | set(SPEC.share_columns_xlsx)
+        self.assertFalse(names & {"페이지확인규칙", "페이지상태", "실제URL", "판매자", "판매자구분", "판매자근거", "페이지 접속 확인 결과", "접속 후 URL", "판매구분(1P/3P)"})
 
-def judged(item, page_record, seller_record):
-    s5.judge_row(item, page_record, seller_record, SETTINGS)
-    return item["판정"], item["제외단계"], item["제외사유"], item["메모"]
-
-
-class PageAndSeller(unittest.TestCase):
-    def test_no_page_record_needs_check(self):
-        self.assertEqual(judged(row(), None, None), (s2.CHECK, "", "", "페이지 확인 기록 없음"))
-
-    def test_missing_page_excluded_with_title(self):
-        self.assertEqual(judged(row(), page("없음(404)"), None)[:3], (s2.EXCLUDE, "④페이지없음", "페이지 없음(없음(404), 제목)"))
-
-    def test_not_found_address_counts_as_missing(self):
-        result = judged(row(retailer="UNIEURO"), page(final_url="https://x/online/not-found"), seller("Unieuro", "직판"))
-        self.assertEqual(result[:2], (s2.EXCLUDE, "④페이지없음"))
-
-    def test_magalu_block_counts_as_missing_only_when_a_person_saw_it(self):
-        self.assertEqual(judged(row(retailer="MAGAZINELUIZA"), {**page("차단화면"), "method": "manual"}, None)[1], "④페이지없음")
-        self.assertEqual(judged(row(retailer="MAGAZINELUIZA"), {**page("차단화면"), "method": "zyte_browser"}, None)[:1], (s2.CHECK,))
-        self.assertEqual(judged(row(), {**page("차단화면"), "method": "manual"}, None)[:1], (s2.CHECK,))
-
-    def test_sold_out_stages_in_settings_stop(self):
-        """D193: 전월(11월) 설정을 그대로 쓰면 품절 계열 제외단계가 남아 있어 멈춘다."""
-        with self.assertRaisesRegex(common.ConfigError, "D193"):
-            s5.check_settings(NOVEMBER)
-        self.assertIs(s5.check_settings(SETTINGS), SETTINGS)
-
-    def test_seller_kinds_excluded_with_name(self):
-        self.assertEqual(judged(row(), page(), seller("Shop", "외부판매자"))[2], "외부 판매자 (Shop)")
-        self.assertEqual(judged(row(), page(), seller("B", "브랜드공식점"))[2], "브랜드 공식점(외부 판매자) (B)")
-        self.assertEqual(judged(row(), page(), seller("R", "리퍼·중고"))[2], "리퍼·중고 (R)")
-
-    def test_direct_stays(self):
-        self.assertEqual(judged(row(), page(), seller("Alza", "직판"))[:2], (s2.KEEP, ""))
-
-    def test_unknown_seller_needs_check(self):
-        self.assertEqual(judged(row(), page(), seller("", "확인불가"))[:1] + judged(row(), page(), seller("", "확인불가"))[3:], (s2.CHECK, "판매자 확인 불가"))
-
-    def test_amazon_unavailable_stays_with_memo(self):
-        """D193: 현재 구매 불가는 빼지 않고 메모를 남겨 남긴다(확인 필요도 아님)."""
-        result = judged(row(retailer="AMAZON", country="Italy"), page(), seller("", "확인불가", '구매상자에 "현재 구매 불가" 문구(판매자 표시 없음)'))
-        self.assertEqual(result, (s2.KEEP, "", "", "판매자 확인 불가: 현재 구매 불가"))
-
-    def test_amazon_no_seller_stays_for_review(self):
-        self.assertEqual(judged(row(retailer="AMAZON", country="Italy"), page(), seller("", "확인불가", "구매상자에 판매자 표시 없음(제안 없음)"))[0], s2.CHECK)
-
-    def test_datart_bazar_shell_page_is_refurbished(self):
-        result = judged(row(retailer="DATART", url="https://x/bazar/a"), page(url="https://x/bazar/a"), seller("", "확인불가", "ld+json Product 없음, 본문이 빈 껍데기 페이지"))
-        self.assertEqual(result[:3], (s2.EXCLUDE, "③리리부", "리퍼·중고(주소 /bazar/)"))
-
-    def test_other_appliance_category_is_excluded(self):
-        item = row(retailer="Electroplanet", country="Morocco")
-        result = judged(item, page(category_path="Accueil > Cuisson > Tables de cuisson"), seller("Electroplanet", "직판"))
-        self.assertEqual(result[:3], (s2.EXCLUDE, "②제품군", "대상 제품군 아님(페이지 분류 Cuisson)"))
-        kept = judged(row(retailer="Electroplanet", country="Morocco"), page(category_path="Accueil > Froid > Réfrigérateurs"), seller("Electroplanet", "직판"))
-        self.assertEqual(kept[0], s2.KEEP)
-        self.assertEqual(judged(row(), page(category_path="Cuisson"), seller("Alza", "직판"))[0], s2.KEEP)  # 다른 리테일러에는 적용 안 함
-
-    def test_momoshop_unavailable_notice_is_missing_page(self):
-        result = judged(row(retailer="MOMOSHOP", country="Taiwan"), page("없음(商品目前無展售)"), None)
-        self.assertEqual(result[:2], (s2.EXCLUDE, "④페이지없음"))
-
-    def test_accessory_category_is_excluded(self):
-        result = judged(row(retailer="ALZA"), page(category_path="Domácí spotřebiče > Příslušenství"), seller("Alza", "직판"))
-        self.assertEqual(result[:2], (s2.EXCLUDE, "③리리부"))
-        self.assertEqual(judged(row(retailer="ALZA"), page(category_path="Lednice"), seller("Alza", "직판"))[0], s2.KEEP)
-        # 11-24: 이미 저장된 경로에 HTML 기호가 남아 있어도 풀고 비교한다
-        coded = judged(row(retailer="ALZA"), page(category_path="Sušičky > Př&#237;slušenstv&#237; pro sušičky"), seller("Alza", "직판"))
-        self.assertEqual(coded[:2], (s2.EXCLUDE, "③리리부"))
-        # 11-24 사용자 결정(검토 5번): eXtra 화면 보호 필름, Elgiganten 석회 제거제. 같은 리테일러의 실제 가전 분류는 남김
-        for retailer, country, accessory, appliance in (
-                ("EXTRA", "Saudi Arabia", "الجوالات و الأجهزة اللوحية > إكسسوارات > واقي الشاشة", "الأجهزة المنزلية الكبيرة > ثلاجات"),
-                ("ELGIGANTEN", "Sweden", "Vitvaror > Tillbehör till Vitvaror > Tillbehör till Diskmaskin", "Vitvaror > Kyl & Frys > Kylskåp")):
-            with self.subTest(retailer=retailer):
-                self.assertEqual(judged(row(retailer=retailer, country=country), page(category_path=accessory), seller("Shop", "직판"))[:2], (s2.EXCLUDE, "③리리부"))
-                self.assertEqual(judged(row(retailer=retailer, country=country), page(category_path=appliance), seller("Shop", "직판"))[0], s2.KEEP)
-
-    def test_row_values_are_filled(self):
-        item = row()
-        s5.judge_row(item, page(final_url="https://x/final"), seller("Alza", "직판", "e" * 300), SETTINGS)
-        self.assertEqual((item["페이지상태"], item["실제URL"], item["판매자"], len(item["판매자근거"])), ("정상", "https://x/final", "Alza", 200))
-
+    def test_other_columns_keep_their_order(self):
+        raw = common.load_config(RUN, "output")
+        self.assertEqual(list(SPEC.internal_columns), [name for name in raw["internal_columns"] if name not in common.PAGE_COLUMNS])
 
 
 class CategoryByName(unittest.TestCase):
@@ -146,69 +80,17 @@ class CategoryByName(unittest.TestCase):
         self.assertEqual(rows[2]["메모"], "")
 
 
-class TailReopen(unittest.TestCase):
-    """D158: 일반 주소가 페이지 없음이라 S3가 꼬리 주소를 다시 열었을 때. 일반 주소 행은 일반 주소 결과, 꼬리 주소 행은 자기 꼬리 주소 결과로 판정한다."""
-    PLAIN, TAIL1, TAIL2 = "https://www.amazon.it/dp/B00799JTJI", "https://www.amazon.it/dp/B00799JTJI?smid=A1", "https://www.amazon.it/dp/B00799JTJI?smid=A2"
-
-    def rows(self):
-        return [row(str(number), "AMAZON", "Italy", self.PLAIN, 원본URL=raw) for number, raw in enumerate((self.PLAIN, self.TAIL1, self.TAIL2), 1)]
-
-    def test_plain_row_missing_and_tail_rows_use_their_own_page(self):
-        pages = {self.PLAIN: page("없음(404)", self.PLAIN), self.TAIL1: page(url=self.TAIL1, fallback_url=self.TAIL1, fallback_from_status="없음(404)"),
-                 self.TAIL2: page(url=self.TAIL2, fallback_url=self.TAIL2, fallback_from_status="없음(404)")}
-        sellers = {self.TAIL1: seller("Amazon", "직판"), self.TAIL2: seller("Shop", "외부판매자")}
-        rows = s5.judge_all(self.rows(), pages, sellers, SETTINGS)
-        memo = "일반 주소 없음(404), 꼬리 주소로 다시 엶"
-        self.assertEqual([(r["판정"], r["제외단계"], r["메모"]) for r in rows], [(s2.EXCLUDE, "④페이지없음", ""), (s2.KEEP, "", memo), (s2.EXCLUDE, "③리리부", memo)])
-        self.assertEqual([r["실제URL"] for r in rows], [self.PLAIN, self.TAIL1, self.TAIL2])
-
-    def test_found_plain_page_is_used_for_every_row(self):
-        pages = {self.PLAIN: page(url=self.PLAIN)}
-        rows = s5.judge_all(self.rows(), pages, {self.PLAIN: seller("Amazon", "직판")}, SETTINGS)
-        self.assertEqual([(r["판정"], r["제외단계"], r["메모"]) for r in rows], [(s2.KEEP, "", ""), (s2.EXCLUDE, "④중복", ""), (s2.EXCLUDE, "④중복", "")])
-
-class Exceptions(unittest.TestCase):
-    def status(self, retailer, country, name, kind):
-        return judged(row(retailer=retailer, country=country), page(), seller(name, kind))[:2]
-
-    def test_falabella_tottus_sodimac(self):
-        for country in ("Chile", "Peru"):
-            self.assertEqual(self.status("FALABELLA", country, "TOTTUS", "외부판매자"), (s2.KEEP, ""))
-
-    def test_tienda_oficial_only_in_peru(self):
-        self.assertEqual(self.status("FALABELLA", "Peru", "LG TIENDA OFICIAL", "외부판매자"), (s2.KEEP, ""))
-        self.assertEqual(self.status("FALABELLA", "Chile", "LG TIENDA OFICIAL", "외부판매자")[0], s2.EXCLUDE)
-
-    def test_other_official_store_stays_excluded(self):
-        self.assertEqual(self.status("FALABELLA", "Peru", "CARSA TIENDA OFICIAL", "외부판매자")[0], s2.EXCLUDE)
-
-    def test_liverpool(self):
-        self.assertEqual(self.status("LIVERPOOL", "Mexico", "LG Store Mx", "브랜드공식점"), (s2.KEEP, ""))
-
-    def test_lazada_official_except_subscription(self):
-        self.assertEqual(self.status("LAZADA", "Thailand", "Samsung", "브랜드공식점"), (s2.KEEP, ""))
-        self.assertEqual(self.status("LAZADA", "Thailand", "LG Subscribe.Th", "브랜드공식점")[0], s2.EXCLUDE)
-        self.assertEqual(self.status("LAZADA", "Thailand", "Random", "외부판매자")[0], s2.EXCLUDE)
-
-    def test_magalu_five_brands(self):
-        for name in ("Electrolux", "Brastemp", "Midea Store", "Samsung", "LG"):
-            self.assertEqual(self.status("MAGAZINELUIZA", "Brazil", name, "외부판매자"), (s2.KEEP, ""))
-        self.assertEqual(self.status("MAGAZINELUIZA", "Brazil", "Loja X", "외부판매자")[0], s2.EXCLUDE)
-
-    def test_exception_writes_memo(self):
-        self.assertIn("E1", judged(row(retailer="FALABELLA", country="Chile"), page(), seller("SODIMAC"))[3])
-
 
 class Duplicates(unittest.TestCase):
     def run_rows(self, retailer, urls):
-        rows = [row(str(number), retailer=retailer, 실제URL=url) for number, url in enumerate(urls, start=1)]
+        rows = [row(str(number), retailer=retailer, url=url) for number, url in enumerate(urls, start=1)]
         s5.remove_duplicates(rows, SETTINGS["dedupe"])
         return rows
 
-    def test_same_final_url_keeps_first(self):
+    def test_same_request_url_keeps_first(self):
         rows = self.run_rows("AO", ["https://www.a.com/p/", "http://a.com/p#x"])
         self.assertEqual(rows[1]["제외단계"], "④중복")
-        self.assertEqual(rows[1]["제외사유"], "같은 상품(실제 도착 주소 같음, 대표 행 1)")
+        self.assertEqual(rows[1]["제외사유"], "같은 상품(요청 URL 같음, 대표 행 1)")
         self.assertEqual(rows[0]["판정"], s2.KEEP)
 
     def test_amazon_dp(self):
@@ -249,12 +131,12 @@ class Duplicates(unittest.TestCase):
         self.assertIn("페이지 id", rows[2]["제외사유"])
 
     def test_excluded_rows_are_not_representatives(self):
-        rows = [row("1", retailer="AO", 실제URL="https://a/p", status=s2.EXCLUDE, 제외단계="③리리부"), row("2", retailer="AO", 실제URL="https://a/p")]
+        rows = [row("1", retailer="AO", url="https://a/p", status=s2.EXCLUDE, 제외단계="③리리부"), row("2", retailer="AO", url="https://a/p")]
         s5.remove_duplicates(rows, SETTINGS["dedupe"])
         self.assertEqual(rows[1]["판정"], s2.KEEP)
 
     def test_other_country_is_not_duplicate(self):
-        rows = [row("1", retailer="AO", country="Germany", 실제URL="https://a/p"), row("2", retailer="AO", country="UK", 실제URL="https://a/p")]
+        rows = [row("1", retailer="AO", country="Germany", url="https://a/p"), row("2", retailer="AO", country="UK", url="https://a/p")]
         s5.remove_duplicates(rows, SETTINGS["dedupe"])
         self.assertEqual(rows[1]["판정"], s2.KEEP)
 
@@ -311,72 +193,6 @@ class Reports(unittest.TestCase):
         self.assertEqual(columns[3:], ["전체", *SPEC.exclusion_stages, s2.KEEP, s2.CHECK])
         self.assertEqual((rows[0]["전체"], rows[0]["④중복"], rows[0][s2.KEEP], rows[0][s2.CHECK]), ("3", "1", "1", "1"))
 
-
-def v5_path():
-    return common.REPO_ROOT / load_previous()
-
-
-def load_previous():
-    return common.load_config(RUN, "output")["october_reference_share"]  # 10월 대조 기준은 v5 고정(D124). 전월 비교용 previous_share와 따로 둔다
-
-
-@unittest.skipUnless((common.REPO_ROOT / load_previous()).exists(), "10월 v5 파일이 없습니다")
-class ReplayV5(unittest.TestCase):
-    """v5의 페이지·판매자 값을 입력으로 되돌려 S5 규칙을 다시 적용한다. 차이는 전부 사유가 정해진 행이어야 한다."""
-
-    @classmethod
-    def setUpClass(cls):
-        _, cls.v5 = common.read_csv(v5_path())
-        rename = {new: old for old, new in SPEC.share_renames.items()}
-        cls.rows, pages, sellers = [], {}, {}
-        for original in cls.v5:
-            item = {**{rename.get(key, key): value for key, value in original.items()}, "OSM_RK": "", "OSM_SOURCE_TYPE": ""}
-            if cls.decided_in_s2(original):
-                item["판정"] = s2.EXCLUDE
-            else:
-                item.update({"판정": s2.KEEP, "제외단계": "", "제외사유": "", "메모": "", "페이지상태": "", "실제URL": "", "판매자": "", "판매자구분": "", "판매자근거": ""})
-                url, status = original["확인 요청 URL"], original["페이지 접속 확인 결과"]
-                if original["제외단계"] in s5.REMOVED_STAGES or status in ("품절", "판매중단", "영구품절"):
-                    status = "정상"  # D193: 새 S3는 품절 계열을 상태로 적지 않는다
-                if status:
-                    pages[url] = {"url": url, "status": status, "final_url": original["접속 후 URL"], "title": "", "method": "manual"}  # v5의 Magalu 2건은 사람이 확인한 기록(D068)
-                if original["판매자구분"]:
-                    sellers[url] = {"판매자": original["판매자"], "판매자구분": original["판매자구분"], "근거": original["판매자근거"]}
-            cls.rows.append(item)
-        s5.judge_all(cls.rows, pages, sellers, SETTINGS)
-
-    @staticmethod
-    def decided_in_s2(row_):
-        return row_["제외단계"] in ("①브랜드", "②제품군") or (row_["제외단계"] == "③리리부" and not row_["판매자구분"]) or (row_["제외단계"] == "④중복" and row_["제외사유"].startswith("같은 주소"))
-
-    def test_differences_are_the_reviewed_ones(self):
-        found = Counter()
-        for row_, original in zip(self.rows, self.v5):
-            if (SPEC.share_status_map[row_["판정"]], row_["제외단계"]) != (original["모수 포함 여부"], original["제외단계"]):
-                found[(original["리테일러"], original["제외단계"], row_["제외단계"])] += 1
-        self.assertEqual(found, Counter({
-            # 11월엔 S3가 읽어 올 카테고리 경로가 없어 이 시험에서만 안 걸리는 부품 행(D071·D083)
-            ("RTV_EURO_AGD", "③리리부", ""): 29, ("ALZA", "③리리부", ""): 9, ("Worten", "③리리부", ""): 3, ("Electroplanet", "③리리부", ""): 1,
-            ("DATART", "③리리부", ""): 1,  # EY 행별 판단(주소에 /bazar/ 없음)
-            ("DARTY", "③리리부", ""): 4,  # 근거 문구가 품절 규칙과 같아 예전엔 ④영구품절, D193 뒤엔 메모만 남기고 남김
-            # D193: 품절 계열은 모수에서 보지 않는다. 판매자가 직판이면 남고, 판매자를 못 읽은 행은 리테일러 규칙 메모로 남거나(Amazon, Darty) 확인 필요(v5에 판매자 값 없음)
-            ("DIENMAYXANH", "④판매중단", ""): 183, ("EXTRA", "④품절", ""): 129, ("AMAZON", "④영구품절", ""): 36, ("DARTY", "④영구품절", ""): 11,
-            ("MEDIAMARKT", "④영구품절", ""): 10, ("Mediamarkt", "④영구품절", ""): 1, ("ELCORTEINGLES_ELECTRONICA", "④영구품절", ""): 1,
-            ("FALABELLA", "", "④중복"): 4,  # v5가 놓친 같은 상품
-            ("LAZADA", "", "④중복"): 99,  # D151: ___{compress…} 꼬리 주소 행(싱가포르 43, 태국 56). EY 답변 2026-11-23
-            ("MEDIAMARKT", "④중복", ""): 1,  # 대표 행 5710이 v5(D103)에서 제외됨
-            ("CURRYS", "④중복", "④페이지없음"): 1,  # 판정 순서상 상품 페이지 아님이 먼저
-        }))
-
-    def test_duplicates_reproduced_with_same_reason(self):
-        ours = {row_["행번호"]: row_["제외사유"] for row_ in self.rows if row_["제외단계"] == "④중복"}
-        theirs = {row_["행번호"]: row_["제외사유"] for row_ in self.v5 if row_["제외단계"] == "④중복"}
-        self.assertEqual(len(ours.keys() & theirs.keys()), 7589)
-        self.assertEqual(len(theirs.keys() - ours.keys()), 2)
-        # D150: v5의 "같은 상품(주소의 상품 번호 같음, …)"은 이제 "같은 페이지(주소의 페이지 id 같음, …)"로 적는다. 대표 행은 그대로 비교한다.
-        def same(text):
-            return re.sub(r", #119", "", text).replace("같은 상품(주소의 상품 번호 같음", "같은 페이지(주소의 페이지 id 같음")
-        self.assertEqual({key: value for key, value in ours.items() if key in theirs and same(value) != same(theirs[key])}, {})
 
 
 if __name__ == "__main__":

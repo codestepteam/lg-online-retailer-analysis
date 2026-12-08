@@ -13,6 +13,13 @@ import flow_steps
 from bundle.bundle import check_bundle, sha256_file
 
 RUN = common.RunPaths("2026-11")
+
+
+def drop_seller_fix(run):
+    path = run.sub("config") / "manual_fixes.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["corrections"] = [item for item in data["corrections"] if item["id"] != "M5"]
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 SPEC = common.load_output_spec(RUN)
 BASE = "gs://test-bucket/pipeline/pdp-candidate-bundles"
 
@@ -57,6 +64,7 @@ class Upload(unittest.TestCase):
         self.folder = Path(folder.name)
         run = common.RunPaths("2026-11", self.folder / "runs").create()
         shutil.copytree(RUN.sub("config"), run.sub("config"), dirs_exist_ok=True)
+        drop_seller_fix(run)  # 11월 M5(판매자 보정)는 2026-12-08 흐름에 맞지 않는다
         for name in ("osm_date_report.md", "osm_query.sql"):
             shutil.copy(RUN.sub("candidates") / name, run.sub("candidates") / name)
         path = run.sub("final") / "전체판정_내부_2행_20261202.csv"

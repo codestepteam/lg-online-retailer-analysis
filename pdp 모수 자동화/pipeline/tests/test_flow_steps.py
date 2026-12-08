@@ -51,7 +51,7 @@ def seller(name="Shop", kind="외부판매자"):
 class Registry(unittest.TestCase):
     def test_real_flow_matches_registered_functions(self):
         self.assertEqual(s2.plan_for().step_ids, ["d_brand", "d_category", "d_keyword"])
-        self.assertEqual(s5.plan_for().step_ids, ["d_page", "d_category_path", "d_seller_known", "d_seller_excluded", "d_duplicate"])
+        self.assertEqual(s5.plan_for().step_ids, ["d_duplicate"])  # 페이지를 여는 판단은 2026-12-08 PDP 판정으로 옮겼다
 
     def test_step_without_function_stops(self):
         flow = copy.deepcopy(FLOW)
@@ -92,29 +92,6 @@ class Order(unittest.TestCase):
         second = s2.judge(row, RULES, s2.plan_for(flow))
         self.assertEqual((first[1], second[1]), (s2.KEYWORD_STAGE, s2.KEYWORD_STAGE))
         self.assertNotEqual(first[2], second[2])  # 걸린 검사가 달라 사유가 다르다
-
-    def test_s5_step_order_follows_seq(self):
-        settings = {**SETTINGS, "accessory_category": {"ALZA": "acc"}}
-        item = page(category_path="acc")  # 액세서리 분류 + 외부 판매자
-        first = s5.judge_row(internal(), item, seller(), settings)
-        seq = {step["id"]: step["seq"] for step in FLOW["steps"]}
-        swapped = flow_with({"d_category_path": {"seq": seq["d_seller_excluded"] + 0.5}})  # 판매자 뒤로
-        second = s5.judge_row(internal(), item, seller(), settings, s5.plan_for(swapped))
-        self.assertEqual((first.excluded_at, second.excluded_at), ("d_category_path", "d_seller_excluded"))
-
-    def test_s5_check_order_inside_step(self):
-        """페이지 분류 단계 안에서는 제품군 밖을 먼저 보고 액세서리를 본다. checks 순서를 바꾸면 제외단계가 바뀐다."""
-        settings = {**SETTINGS, "accessory_category": {"ALZA": "acc"},
-                    "category_exclusions": [{"retailer": "ALZA", "pattern": "acc", "stage": "②제품군", "reason": "대상 제품군 아님(페이지 분류 {hit})"}]}
-        item = page(category_path="acc")
-        flow = copy.deepcopy(FLOW)
-        step = next(entry for entry in flow["steps"] if entry["id"] == "d_category_path")
-        self.assertEqual([check["id"] for check in step["checks"]], ["path_category", "path_accessory"])
-        first = s5.judge_row(internal(), item, seller("Alza", "직판"), settings)
-        step["checks"].reverse()
-        second = s5.judge_row(internal(), item, seller("Alza", "직판"), settings, s5.plan_for(flow))
-        self.assertEqual((first.excluded_at, second.excluded_at), ("d_category_path", "d_category_path"))
-        self.assertEqual((first.row["제외단계"], second.row["제외단계"]), ("②제품군", "③리리부"))
 
     def test_s2_retailer_rules_are_split_by_stage(self):
         """리테일러별 상품명 규칙, URL 분류 규칙은 제품군 밖이면 제품군 단계에서, 부품이면 리리부 단계에서 뺀다."""
@@ -157,20 +134,17 @@ class StepColumns(unittest.TestCase):
         self.assertEqual([(row["판정"] != s2.EXCLUDE, row["kept_by"]) for row in rows], [(True, "d_bundle_category"), (False, "d_bundle_category")])
         self.assertEqual(rows[1]["excluded_at"], "d_keyword")
 
-    def test_s5_seller_exception_and_duplicate(self):
+    def test_s5_duplicate_by_request_url(self):
         rows = [internal("1", "FALABELLA", "Chile", "https://f/1"), internal("2", "FALABELLA", "Chile", "https://f/1"), internal("3", url="https://x/3")]
-        pages = {"https://f/1": page(url="https://f/1"), "https://x/3": page(url="https://x/3")}
-        sellers = {"https://f/1": seller("TOTTUS", "외부판매자"), "https://x/3": seller("Shop", "외부판매자")}
-        s5.judge_all(rows, pages, sellers, SETTINGS)
-        self.assertEqual([(row["excluded_at"], row["kept_by"]) for row in rows], [("", "d_ey_exception"), ("d_duplicate", "d_ey_exception"), ("d_seller_excluded", "")])
-        self.assertEqual(rows[1]["reason_group"], SETTINGS["dedupe"]["reasons"]["url"])
-        self.assertEqual(rows[2]["reason_group"], "외부 판매자 ({name})")
+        s5.judge_all(rows, SETTINGS)
+        self.assertEqual([(row["판정"], row["excluded_at"], row["kept_by"]) for row in rows], [(s2.KEEP, "", ""), (s2.EXCLUDE, "d_duplicate", ""), (s2.KEEP, "", "")])
+        self.assertEqual((rows[1]["reason_group"], rows[1]["제외사유"]), (s5.URL_REASON, s5.URL_REASON.format(first="1")))
 
     def test_rows_without_step_columns_stay_as_they_are(self):
         """단계 열 없이 넘긴 행(예전 스크립트)은 열을 늘리지 않는다."""
         rows = s2.judge_all([search()], RULES, SPEC.internal_columns)
         item = {**rows[0]}
-        s5.judge_all(rows, {}, {}, SETTINGS)
+        s5.judge_all(rows, SETTINGS)
         self.assertEqual(set(rows[0]), set(item))
 
 
@@ -193,11 +167,11 @@ class ManualFix(unittest.TestCase):
 
     def test_bad_items_are_reported(self):
         bad = copy.deepcopy(self.ITEM)
-        bad["rows"][0]["excluded_at"] = "d_page"
+        bad["rows"][0]["excluded_at"] = "d_duplicate"
         bad["rows"][1]["set"]["제외사유"] = "x"
         problems = manual_fix.check_items([bad], FLOW)
         self.assertEqual(len(problems), 2)
-        self.assertIn("d_page stage_labels 밖", problems[0])
+        self.assertIn("d_duplicate stage_labels 밖", problems[0])
         self.assertIn("제외가 아닌 행", problems[1])
         self.assertTrue(any("겹칩니다" in problem for problem in manual_fix.check_items([self.ITEM, self.ITEM], FLOW)))
 
@@ -209,16 +183,21 @@ class ManualFix(unittest.TestCase):
             self.assertEqual(manual_fix.load(run), [])
         self.assertEqual(manual_fix.apply([internal()], []), {})
 
-    def test_november_file_is_valid(self):
-        items = manual_fix.load(RUN)
+    def test_november_file_only_seller_fix_is_out_of_flow(self):
+        """11월 보정 중 판매자 단계를 대신한 M5(FALABELLA 페루 외부 판매자 5행)만 새 흐름에 맞지 않는다. 판매자는 PDP 판정에서 본다."""
+        import json
+        items = json.loads((RUN.sub("config") / manual_fix.FILE_NAME).read_text(encoding="utf-8"))["corrections"]
         self.assertEqual({item["id"]: len(item["rows"]) for item in items}, {"M1": 23, "M2": 4, "M3": 5, "M4": 15, "M5": 5})
+        self.assertEqual(manual_fix.check_items([item for item in items if item["id"] != "M5"], FLOW), [])
+        problems = manual_fix.check_items([item for item in items if item["id"] == "M5"], FLOW)
+        self.assertTrue(problems and all(problem.startswith("M5 ") for problem in problems))
 
 
 class ShareUnchanged(unittest.TestCase):
     """EY 공유본은 단계 열이 있어도 열·값이 그대로다."""
 
     def test_step_columns_never_reach_the_share(self):
-        rows = [internal(status=s2.EXCLUDE, 제외단계="①브랜드", 제외사유="x", 판매자구분="직판", excluded_at="d_brand", reason_group="x", kept_by="d_ey_exception", check_needed="false", corrected_by="M1")]
+        rows = [internal(status=s2.EXCLUDE, 제외단계="①브랜드", 제외사유="x", excluded_at="d_brand", reason_group="x", kept_by="d_ey_exception", check_needed="false", corrected_by="M1")]
         plain = [{name: row[name] for name in SPEC.internal_columns} for row in rows]
         self.assertEqual(s6.to_share(rows, SPEC), s6.to_share(plain, SPEC))
         self.assertFalse(set(flow_steps.STEP_COLUMNS) & set(s6.to_share(rows, SPEC)[0]))
@@ -229,14 +208,15 @@ class ShareUnchanged(unittest.TestCase):
         columns, expected = common.read_xlsx(glob.glob(str(final / "PDP모수_공유용_v3_*.xlsx"))[0])
         order = list(SPEC.columns_for("xlsx"))
         converted = s6.to_share([{**row, **{name: "x" for name in flow_steps.STEP_COLUMNS}} for row in rows], SPEC)
-        self.assertEqual(columns, order)
-        self.assertEqual([{name: row[name] for name in order} for row in converted], expected)
+        self.assertEqual([name for name in columns if name in order], order)  # v3에 있던 페이지 열만 빠지고 순서는 그대로
+        self.assertEqual(len(columns) - len(order), 7)  # 페이지 열 6개 + 판매자구분에서 만든 판매구분(1P/3P)
+        self.assertEqual([{name: row[name] for name in order} for row in converted], [{name: row[name] for name in order} for row in expected])
 
     def test_s6_accepts_internal_with_step_columns(self):
         with tempfile.TemporaryDirectory() as folder:
             run = common.RunPaths("2026-11", Path(folder)).create()
             (run.sub("config") / "output.json").write_text((RUN.sub("config") / "output.json").read_text(encoding="utf-8"), encoding="utf-8")
-            rows = [internal(판매자구분="직판", excluded_at="", check_needed="false")]
+            rows = [internal(excluded_at="", check_needed="false")]
             common.write_csv(run.sub("final") / "전체판정_내부_1행_20261202.csv", list(COLUMNS), rows)
             with mock.patch.object(s6, "RunPaths", return_value=run), mock.patch.object(s6, "get_logger", return_value=mock.Mock()):
                 self.assertEqual(s6.main(["--month", "2026-11", "--summary", "t", "--format", "csv", "--date", "20261202"]), 0)

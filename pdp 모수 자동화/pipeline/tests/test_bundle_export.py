@@ -10,6 +10,13 @@ import common
 import flow_steps
 
 RUN = common.RunPaths("2026-11")
+
+
+def drop_seller_fix(run):
+    path = run.sub("config") / "manual_fixes.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["corrections"] = [item for item in data["corrections"] if item["id"] != "M5"]
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 SPEC = common.load_output_spec(RUN)
 
 
@@ -24,6 +31,7 @@ class Export(unittest.TestCase):
         self.folder = Path(folder.name)
         self.run_paths = common.RunPaths("2026-11", self.folder / "runs").create()
         shutil.copytree(RUN.sub("config"), self.run_paths.sub("config"), dirs_exist_ok=True)
+        drop_seller_fix(self.run_paths)  # 11월 M5(판매자 보정)는 2026-12-08 흐름에 맞지 않는다
         for name in ("osm_date_report.md", "osm_query.sql"):
             shutil.copy(RUN.sub("candidates") / name, self.run_paths.sub("candidates") / name)
 

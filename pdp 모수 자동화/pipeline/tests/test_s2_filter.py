@@ -367,7 +367,7 @@ class OctoberComparison(unittest.TestCase):
     def test_same_rows_and_urls(self):
         self.assertEqual(len(self.new), len(self.old))
         for new, old in zip(self.new, self.old):
-            self.assertEqual((new["URL"], new["원본URL"], new["페이지확인규칙"]), (old["확인 요청 URL"], old["원본 상품 URL"], old["페이지확인규칙"]))
+            self.assertEqual((new["URL"], new["원본URL"]), (old["확인 요청 URL"], old["원본 상품 URL"]))  # 페이지확인규칙 열은 2026-12-08부터 없다
 
     def differences(self):
         return [(new, old) for new, old in zip(self.new, self.old) if new["제외단계"] != (old["제외단계"] if old["제외단계"] in S2_STAGES else "")]

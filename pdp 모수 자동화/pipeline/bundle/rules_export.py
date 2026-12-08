@@ -153,68 +153,13 @@ def _keywords(data: dict) -> dict:
             'url_notes': [_norm(x) for x in data['retailer_rules'].get('url_notes', [])]}
 
 
-def _pages(data: dict) -> dict:
-    rules = data['retailer_rules']
-    ps = _norm(rules['common'].get('page_status', {}))
-    final = rules['final']
-    markers_note, markers = _split_note(rules['common'].get('page_status', {}).get('retailer_markers', {}))
-    return {
-        'note': ps.get('note'),
-        'status': {k: ps.get(k) for k in ('not_found_codes', 'not_found_title', 'permanent_code', 'permanent_pattern',
-                                          'permanent_status', 'block_pattern', 'block_max_size', 'browser_required',
-                                          'shell_patterns', 'block_max_size_by_retailer')},
-        'retailer_markers': {'note': markers_note, 'by_retailer': _norm(markers)},
-        'outcomes': {
-            'page_outcomes': _norm(final.get('page_outcomes', [])),
-            'seller_before_status': final.get('seller_before_status', []),
-            'not_found_url': final.get('not_found_url'),
-            'not_found_status': final.get('not_found_status'),
-            'block_status': final.get('block_status'),
-            'block_as_missing_retailers': final.get('block_as_missing_retailers', []),
-            'block_as_missing_methods': final.get('block_as_missing_methods', []),
-            'no_page_memo': final.get('no_page_memo'),
-        },
-    }
-
-
-def _sellers(data: dict) -> dict:
-    rules = data['retailer_rules']
-    s, final = rules['sellers'], rules['final']
-    texts = {(t['country'], t['retailer']): t['text'] for t in rules.get('page_rule_text', [])}
-    names = s.get('names', {})
-    by_retailer = []
-    for key, function in s['functions'].items():
-        country, retailer = key.split('|', 1)
-        by_retailer.append({'country': country, 'retailer': retailer, 'display_name': names.get(retailer),
-                            'function': function, 'page_rule_text': texts.get((country, retailer))})
-    skip = {'functions', 'names', 'title_refurb', 'no_function_evidence'}
-    settings = []
-    for key, value in s.items():
-        if key.startswith('_') or key in skip:
-            continue
-        settings.append(_compact({'name': key, 'note': s.get(f'_{key}') if isinstance(s.get(f'_{key}'), str) else None,
-                                  'value': _norm(value)}))
-    return {
-        'note': s.get('_설명'),
-        'by_retailer': by_retailer,
-        'no_function_evidence': s.get('no_function_evidence'),
-        'title_refurb': s.get('title_refurb', []),
-        'function_settings': settings,
-        'excluded_seller_types': final.get('excluded_seller_types', {}),
-        'include_exceptions': _norm(final.get('include_exceptions', [])),
-        'unknown_seller_outcomes': _norm(final.get('unknown_seller_outcomes', [])),
-        'unknown_seller_memo': final.get('unknown_seller_memo'),
-        'accessory_category': {'by_retailer': final.get('accessory_category', {}), 'reason': final.get('accessory_reason')},
-        'category_exclusions': _norm(final.get('category_exclusions', [])),
-    }
-
-
 def _dedupe(data: dict) -> dict:
+    from s5_judge import URL_REASON  # 요청 URL 중복 사유는 코드가 정한다(2026-12-08)
     d = data['retailer_rules']['final'].get('dedupe', {})
     tail_note, tail = _split_note(d.get('tail_pattern', {}))
     return {'amazon_pattern': d.get('amazon_pattern'), 'drop_params': d.get('drop_params', {}),
             'tail_pattern': {'note': tail_note, 'by_retailer': tail}, 'page_id': d.get('page_id', {}),
-            'reasons': d.get('reasons', {})}
+            'reasons': {**d.get('reasons', {}), 'url': URL_REASON}}
 
 
 def _search(data: dict) -> dict:
@@ -377,8 +322,7 @@ def build(config_dir, *, month: str, analysis_commit: str, osm_report, osm_sql, 
         'brands': _brands(data),
         'categories': _categories(data),
         'keywords': _keywords(data),
-        'pages': _pages(data),
-        'sellers': _sellers(data),
+        # pages, sellers: 2026-12-08부터 페이지를 열지 않아(판단은 PDP 판정에서 본다) 내보내지 않는다. 예전 묶음에는 남아 있다.
         'dedupe': _dedupe(data),
         'search': search,
         'osm': _osm(data, None, None),

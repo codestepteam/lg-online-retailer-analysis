@@ -44,7 +44,8 @@ class Mermaid(unittest.TestCase):
         for step in FLOW["steps"]:
             self.assertIn(f"{step['id'] if step['id'] != 'end' else 'end_'}", chart)
         self.assertIn("final --> end_", chart)
-        self.assertIn("d_seller_rule -- 예 --> x_unknown_seller", chart)
+        self.assertIn("d_duplicate -- 예 --> x_duplicate", chart)
+        self.assertNotIn("page_fetch", chart)  # 페이지를 여는 단계는 2026-12-08부터 없다
 
     def test_branch_labels_replace_yes_no(self):
         chart = bundle.mermaid(FLOW)
@@ -66,21 +67,19 @@ class ScreenText(unittest.TestCase):
 
 class Counting(unittest.TestCase):
     def test_formula(self):
-        rows = [row(excluded_at="d_brand"), row(flow="osm", excluded_at="d_keyword"), row(flow="osm", excluded_at="d_seller_known"),
-                row(kept_by="d_ey_exception", excluded_at="d_duplicate"), row(check="true"), row(flow="osm", corrected="M1")]
+        rows = [row(excluded_at="d_brand"), row(flow="osm", excluded_at="d_keyword"), row(flow="osm", excluded_at="d_duplicate"),
+                row(kept_by="d_bundle_part", excluded_at="d_duplicate"), row(check="true"), row(flow="osm", corrected="M1")]
         counts = bundle.step_counts(FLOW, rows)
         self.assertEqual(counts["merge"]["all"]["in"], 6)
         self.assertEqual(counts["osm_candidates"]["all"]["in"], 3)
         self.assertEqual(counts["search_collect"]["search"]["in"], 3)
         self.assertEqual(counts["d_brand"]["all"], {"in": 6, "excluded": 1, "passed": 5})
         self.assertEqual(counts["d_keyword"]["osm"], {"in": 3, "excluded": 1, "passed": 2})
-        self.assertEqual(counts["d_seller_known"]["all"], {"in": 4, "excluded": 1, "passed": 3})
-        self.assertEqual(counts["d_duplicate"]["all"], {"in": 3, "excluded": 1, "passed": 2})
+        self.assertEqual(counts["d_duplicate"]["all"], {"in": 4, "excluded": 2, "passed": 2})
         self.assertEqual(counts["final"]["all"]["in"], 2)
-        self.assertEqual(counts["d_ey_exception"]["all"], {"kept": 1})
-        self.assertEqual(counts["p_check_needed"]["all"], {"check_needed": 1})
+        self.assertEqual(counts["d_bundle_part"]["all"], {"kept": 1})
         self.assertEqual(counts["manual_fix"]["all"], {"corrected": 1})
-        self.assertNotIn("d_seller_rule", counts)  # 곁가지는 대상·통과를 세지 않는다
+        self.assertNotIn("in", counts["d_bundle_part"]["all"])  # 곁가지는 대상·통과를 세지 않는다
 
     def test_osm_counts(self):
         osm = {"counts": {"query_rows": 49008, "same_url_excluded": 31105, "home_excluded": 3, "candidate_rows": 17900}}
@@ -107,12 +106,12 @@ class BrandGroups(unittest.TestCase):
         def branded(brand, **fields):
             return {**row(**fields), "브랜드": brand, "제외단계": "①브랜드" if fields.get("excluded_at") == "d_brand" else "④중복"}
         rows = [branded("LG"), branded("LG", excluded_at="d_duplicate"), branded("SAMSUNG", excluded_at="d_brand"),
-                branded("", excluded_at="d_brand"), branded("Bosch", kept_by="d_ey_exception", check="true")]
+                branded("", excluded_at="d_brand"), branded("Bosch", kept_by="d_bundle_part", check="true")]
         checks = bundle.make_checks(FLOW, rows, "x")
         by = checks["by_brand"]
         self.assertEqual({group: by[group]["rows"] for group in bundle.BRAND_GROUPS}, {"lg": 2, "competitor": 2, "unknown": 1})
         self.assertEqual((by["lg"]["included"], by["lg"]["excluded_by_step"]["d_duplicate"]), (1, 1))
-        self.assertEqual((by["competitor"]["excluded_by_step"]["d_brand"], by["competitor"]["kept_by_step"]["d_ey_exception"], by["competitor"]["check_needed"]), (1, 1, 1))
+        self.assertEqual((by["competitor"]["excluded_by_step"]["d_brand"], by["competitor"]["kept_by_step"]["d_bundle_part"], by["competitor"]["check_needed"]), (1, 1, 1))
         for key in ("rows", "included", "excluded", "check_needed"):
             self.assertEqual(sum(by[group][key] for group in bundle.BRAND_GROUPS), checks[key]["all"], key)
 

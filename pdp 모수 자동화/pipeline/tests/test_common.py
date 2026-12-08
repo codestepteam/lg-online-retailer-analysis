@@ -29,7 +29,8 @@ class OctoberReference(unittest.TestCase):
         spec = common.load_output_spec(RUN)
         self.assertEqual((len(rows), len(columns)), (55_997, 26))
         self.assertEqual(Counter(r["모수 포함 여부"] for r in rows), {"포함": 10_215, "제외": 45_782})
-        self.assertEqual(tuple(columns), spec.share_columns)
+        self.assertEqual(tuple(name for name in columns if name in spec.share_columns), spec.share_columns)  # 10월 공유본에서 페이지 열만 빠진 순서
+        self.assertEqual(len(columns) - len(spec.share_columns), 6)
         self.assertLessEqual({r["제외단계"] for r in rows} - {""}, set(spec.exclusion_stages))
         self.assertLessEqual({r["판매자구분"] for r in rows} - {""}, set(spec.seller_types))
 

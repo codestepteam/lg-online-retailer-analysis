@@ -1,6 +1,6 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
- "title": "PDP 모수 행 rows.csv 한 행(내부판 28열 + 추가 6열, 모두 문자열)",
+ "title": "PDP 모수 행 rows.csv 한 행(내부판 22열 + 추가 6열, 모두 문자열). 페이지 열 6개(페이지확인규칙~판매자근거)는 2026-12-08 전 묶음에만 있다",
  "type": "object",
  "additionalProperties": false,
  "required": [
@@ -26,12 +26,6 @@
   "제외단계",
   "제외사유",
   "메모",
-  "페이지확인규칙",
-  "페이지상태",
-  "실제URL",
-  "판매자",
-  "판매자구분",
-  "판매자근거",
   "flow",
   "excluded_at",
   "reason_group",

@@ -193,7 +193,8 @@ def past_problems(rows, month=None, observed_since=None):
 
 
 def observed_since_of(run):
-    """이번 회차에 S3가 페이지를 처음 연 날(pages.jsonl의 fetched_at 중 가장 이른 날). 기록이 없으면 None."""
+    """이번 회차에 S3가 페이지를 처음 연 날(pages.jsonl의 fetched_at 중 가장 이른 날). 기록이 없으면 None.
+    2026-12-08부터 페이지를 열지 않아 새 회차에는 pages.jsonl이 없고 None이다(예전 회차를 다시 검사할 때만 쓰인다)."""
     path = run.sub("judgments") / PAGES_NAME
     if not path.exists():
         return None
@@ -218,7 +219,7 @@ def check_rows(columns, rows, spec, file_format="csv", month=None, observed_sinc
             problems.append(f"행 {number}: 제외 행의 제외단계·사유가 비었거나 잘못됨")
         if status == INCLUDED and (stage or reason):
             problems.append(f"행 {number}: 포함 행에 제외단계·사유가 있음")
-        if row[SELLER_KIND_COLUMN] and row[SELLER_KIND_COLUMN] not in spec.seller_types:
+        if row.get(SELLER_KIND_COLUMN) and row[SELLER_KIND_COLUMN] not in spec.seller_types:
             problems.append(f"행 {number}: 판매자구분 값 {row[SELLER_KIND_COLUMN]}")
         for name, rule in spec.share_extra.items():
             if row[name] != rule["map"].get(row[rule["from"]]):
